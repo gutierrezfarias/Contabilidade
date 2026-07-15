@@ -1488,6 +1488,15 @@ app.MapPost("/api/nfe/inutilizar", async (
     return result.Success ? Results.Ok(result) : Results.BadRequest(result);
 });
 
+static IResult AdminSerproAccessFailure(UnauthorizedAccessException error)
+{
+    return error.Message.Contains("administrativo", StringComparison.OrdinalIgnoreCase)
+        ? Results.Json(
+            new { ok = false, error = "Seu usuario nao possui permissao administrativa para esta operacao." },
+            statusCode: StatusCodes.Status403Forbidden)
+        : Results.Unauthorized();
+}
+
 app.MapGet("/api/admin/serpro/status", async (
     HttpContext httpContext,
     SupabaseNfeRepository authRepository,
@@ -1499,7 +1508,10 @@ app.MapGet("/api/admin/serpro/status", async (
         var userId = await authRepository.RequireUserAsync(httpContext.Request.Headers.Authorization.ToString(), cancellationToken);
         await serproRepository.EnsurePlatformAdminAsync(userId, cancellationToken);
         var contract = await serproRepository.GetPlatformContractAsync(cancellationToken);
-        var managedCredential = await serproRepository.GetManagedCredentialStatusAsync(cancellationToken);
+        var contractEnvironment = contract.TryGetProperty("environment", out var environmentProperty)
+            ? environmentProperty.GetString() ?? "homologacao"
+            : "homologacao";
+        var managedCredential = await serproRepository.GetManagedCredentialStatusAsync(contractEnvironment, cancellationToken);
         var catalog = await serproRepository.ListCatalogAsync(cancellationToken);
         var pricing = await serproRepository.ListPricingAsync(cancellationToken);
         var organizations = await serproRepository.ListOrganizationsAsync(cancellationToken);
@@ -1508,15 +1520,25 @@ app.MapGet("/api/admin/serpro/status", async (
         {
             ok = true,
             contract,
-            managedCredential,
+            managedCredential = new
+            {
+                available = true,
+                managedCredential.Environment,
+                managedCredential.Status,
+                managedCredential.ConsumerKeyConfigured,
+                managedCredential.ConsumerSecretConfigured,
+                managedCredential.CertificateConfigured,
+                managedCredential.LastTestStatus,
+                managedCredential.LastTestMessage
+            },
             servicesCount = catalog.Count,
             pricingCount = pricing.Count,
             organizationsCount = organizations.Count
         });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1525,6 +1547,7 @@ app.MapGet("/api/admin/serpro/status", async (
 });
 
 app.MapGet("/api/admin/serpro/contract", async (
+    string? environment,
     HttpContext httpContext,
     SupabaseNfeRepository authRepository,
     SupabaseSerproRepository serproRepository,
@@ -1534,16 +1557,33 @@ app.MapGet("/api/admin/serpro/contract", async (
     {
         var userId = await authRepository.RequireUserAsync(httpContext.Request.Headers.Authorization.ToString(), cancellationToken);
         await serproRepository.EnsurePlatformAdminAsync(userId, cancellationToken);
+        var contract = await serproRepository.GetPlatformContractAsync(cancellationToken);
+        var selectedEnvironment = string.IsNullOrWhiteSpace(environment)
+            ? contract.TryGetProperty("environment", out var environmentProperty)
+                ? environmentProperty.GetString() ?? "homologacao"
+                : "homologacao"
+            : environment;
+        var credential = await serproRepository.GetManagedCredentialStatusAsync(selectedEnvironment!, cancellationToken);
         return Results.Ok(new
         {
             ok = true,
-            contract = await serproRepository.GetPlatformContractAsync(cancellationToken),
-            credential = await serproRepository.GetManagedCredentialStatusAsync(cancellationToken)
+            contract,
+            credential = new
+            {
+                available = true,
+                credential.Environment,
+                credential.Status,
+                credential.ConsumerKeyConfigured,
+                credential.ConsumerSecretConfigured,
+                credential.CertificateConfigured,
+                credential.LastTestStatus,
+                credential.LastTestMessage
+            }
         });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1565,9 +1605,9 @@ app.MapPut("/api/admin/serpro/contract", async (
         var contract = await serproRepository.UpsertPlatformContractAsync(input, userId, cancellationToken);
         return Results.Ok(new { ok = true, contract });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1587,9 +1627,9 @@ app.MapGet("/api/admin/serpro/catalog", async (
         await serproRepository.EnsurePlatformAdminAsync(userId, cancellationToken);
         return Results.Ok(new { ok = true, services = await serproRepository.ListCatalogAsync(cancellationToken) });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1609,9 +1649,9 @@ app.MapGet("/api/admin/serpro/pricing", async (
         await serproRepository.EnsurePlatformAdminAsync(userId, cancellationToken);
         return Results.Ok(new { ok = true, pricing = await serproRepository.ListPricingAsync(cancellationToken) });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1631,9 +1671,9 @@ app.MapGet("/api/admin/serpro/plans", async (
         await serproRepository.EnsurePlatformAdminAsync(userId, cancellationToken);
         return Results.Ok(new { ok = true, plans = await serproRepository.ListContractPlansAsync(true, cancellationToken) });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1656,9 +1696,9 @@ app.MapPut("/api/admin/serpro/plans/{planCode}", async (
         var plan = await serproRepository.UpsertContractPlanAsync(input with { Code = planCode }, userId, cancellationToken);
         return Results.Ok(new { ok = true, plan });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1676,11 +1716,44 @@ app.MapGet("/api/admin/serpro/organizations", async (
     {
         var userId = await authRepository.RequireUserAsync(httpContext.Request.Headers.Authorization.ToString(), cancellationToken);
         await serproRepository.EnsurePlatformAdminAsync(userId, cancellationToken);
-        return Results.Ok(new { ok = true, organizations = await serproRepository.ListOrganizationsAsync(cancellationToken) });
+        return Results.Ok(new
+        {
+            ok = true,
+            organizations = await serproRepository.ListOrganizationsAsync(cancellationToken),
+            settings = await serproRepository.ListAllOrganizationSettingsAsync(cancellationToken)
+        });
     }
-    catch (UnauthorizedAccessException)
+    catch (UnauthorizedAccessException error)
     {
-        return Results.Unauthorized();
+        return AdminSerproAccessFailure(error);
+    }
+    catch (Exception error)
+    {
+        return Results.BadRequest(new { ok = false, error = error.Message });
+    }
+});
+
+app.MapGet("/api/admin/serpro/activity", async (
+    HttpContext httpContext,
+    SupabaseNfeRepository authRepository,
+    SupabaseSerproRepository serproRepository,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var userId = await authRepository.RequireUserAsync(httpContext.Request.Headers.Authorization.ToString(), cancellationToken);
+        await serproRepository.EnsurePlatformAdminAsync(userId, cancellationToken);
+        return Results.Ok(new
+        {
+            ok = true,
+            requests = await serproRepository.ListAdminRequestsAsync(cancellationToken),
+            usage = await serproRepository.ListAdminUsageAsync(cancellationToken),
+            auditLogs = await serproRepository.ListAdminAuditLogsAsync(cancellationToken)
+        });
+    }
+    catch (UnauthorizedAccessException error)
+    {
+        return AdminSerproAccessFailure(error);
     }
     catch (Exception error)
     {
@@ -1700,7 +1773,7 @@ app.MapGet("/api/serpro/settings", async (
         var userId = await authRepository.RequireUserAsync(httpContext.Request.Headers.Authorization.ToString(), cancellationToken);
         await authRepository.EnsureOrganizationAccessAsync(userId, organizationId, cancellationToken);
         var settings = await serproRepository.GetOrganizationSettingsAsync(organizationId, cancellationToken);
-        var managed = await serproRepository.GetManagedCredentialStatusAsync(cancellationToken);
+        var managed = await serproRepository.GetManagedCredentialStatusAsync(settings.Environment, cancellationToken);
         var direct = await serproRepository.GetDirectCredentialStatusAsync(organizationId, settings.Environment, cancellationToken);
         var localAgent = await serproRepository.GetLocalAgentAsync(organizationId, cancellationToken);
         var resolved = SerproDomainRules.ResolveMode(settings, managed, direct, localAgent);
@@ -1923,7 +1996,7 @@ app.MapGet("/api/revenue/status", async (
         var userId = await authRepository.RequireUserAsync(httpContext.Request.Headers.Authorization.ToString(), cancellationToken);
         await authRepository.EnsureOrganizationAccessAsync(userId, organizationId, cancellationToken);
         var settings = await serproRepository.GetOrganizationSettingsAsync(organizationId, cancellationToken);
-        var managed = await serproRepository.GetManagedCredentialStatusAsync(cancellationToken);
+        var managed = await serproRepository.GetManagedCredentialStatusAsync(settings.Environment, cancellationToken);
         var direct = await serproRepository.GetDirectCredentialStatusAsync(organizationId, settings.Environment, cancellationToken);
         var localAgent = await serproRepository.GetLocalAgentAsync(organizationId, cancellationToken);
         return Results.Ok(new { ok = true, status = SerproDomainRules.ResolveMode(settings, managed, direct, localAgent) });

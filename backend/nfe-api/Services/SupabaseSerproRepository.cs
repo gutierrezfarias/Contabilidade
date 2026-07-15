@@ -6,10 +6,13 @@ using ContHub.NfeApi.Models;
 
 namespace ContHub.NfeApi.Services;
 
-public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactory)
+public sealed class SupabaseSerproRepository(
+    IHttpClientFactory httpClientFactory,
+    ILogger<SupabaseSerproRepository> logger)
 {
     private const string PlatformContractId = "00000000-0000-0000-0000-00000000f001";
     private readonly HttpClient _http = httpClientFactory.CreateClient();
+    private readonly ILogger<SupabaseSerproRepository> _logger = logger;
     private readonly string _serviceKey = Environment.GetEnvironmentVariable("SUPABASE_SERVICE_ROLE_KEY")
         ?? Environment.GetEnvironmentVariable("SUPABASE_SERVICE_KEY")
         ?? "";
@@ -20,10 +23,22 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
 
     public async Task<JsonElement> GetPlatformContractAsync(CancellationToken cancellationToken)
     {
-        return await GetRequiredSingleAsync(
+        var row = await GetSingleAsync(
             $"serpro_platform_contracts?select=*&id=eq.{PlatformContractId}",
-            "Contrato Serpro da plataforma nao encontrado. Rode a migration Serpro.",
             cancellationToken);
+
+        return row.ValueKind == JsonValueKind.Undefined
+            ? JsonSerializer.SerializeToElement(new
+            {
+                id = PlatformContractId,
+                name = "Contrato Serpro CONT HUB",
+                contract_cnpj = "",
+                environment = "homologacao",
+                status = "draft",
+                allow_managed_mode = false,
+                notes = ""
+            })
+            : row;
     }
 
     public async Task EnsurePlatformAdminAsync(string userId, CancellationToken cancellationToken)
@@ -54,37 +69,83 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
             updated_by = EmptyToNull(userId)
         };
 
-        var rows = await PatchAsync(
-            $"serpro_platform_contracts?id=eq.{PlatformContractId}",
-            payload,
-            cancellationToken);
+        var rows = await PostAsync(
+            "serpro_platform_contracts?on_conflict=id",
+            new
+            {
+                id = PlatformContractId,
+                payload.name,
+                payload.contract_cnpj,
+                payload.environment,
+                payload.status,
+                payload.allow_managed_mode,
+                payload.notes,
+                payload.updated_by
+            },
+            cancellationToken,
+            prefer: "resolution=merge-duplicates,return=representation");
 
-        if (!string.IsNullOrWhiteSpace(input.ConsumerKey)
+        var hasCredentialInput = !string.IsNullOrWhiteSpace(input.ConsumerKey)
             || !string.IsNullOrWhiteSpace(input.ConsumerSecret)
             || !string.IsNullOrWhiteSpace(input.ConsumerSecretReference)
-            || !string.IsNullOrWhiteSpace(input.CertificateId))
-        {
-            var secretReference = SerproSecretProtector.ReferenceOrDefault(
-                input.ConsumerSecretReference,
-                "platform",
-                payload.environment);
+            || !string.IsNullOrWhiteSpace(input.CertificateId);
+        var existingCredential = await GetSingleAsync(
+            $"serpro_platform_credentials?select=id,consumer_secret_configured&contract_id=eq.{PlatformContractId}&environment=eq.{Escape(payload.environment)}",
+            cancellationToken);
 
-            await PostAsync(
-                "serpro_platform_credentials?on_conflict=contract_id,environment",
-                new
-                {
-                    certificate_id = EmptyToNull(input.CertificateId),
-                    consumer_key = input.ConsumerKey ?? "",
-                    consumer_secret_configured = !string.IsNullOrWhiteSpace(input.ConsumerSecret) || !string.IsNullOrWhiteSpace(input.ConsumerSecretReference),
-                    consumer_secret_fingerprint = SerproSecretProtector.Fingerprint(input.ConsumerSecret ?? "", _secretPepper),
-                    consumer_secret_reference = secretReference,
-                    contract_id = PlatformContractId,
-                    environment = payload.environment,
-                    status = payload.status,
-                    updated_by = EmptyToNull(userId)
-                },
-                cancellationToken,
-                prefer: "resolution=merge-duplicates,return=representation");
+        if (existingCredential.ValueKind != JsonValueKind.Undefined || hasCredentialInput)
+        {
+            var credentialPayload = new Dictionary<string, object?>
+            {
+                ["contract_id"] = PlatformContractId,
+                ["environment"] = payload.environment,
+                ["status"] = payload.status,
+                ["updated_by"] = EmptyToNull(userId)
+            };
+
+            // Empty sensitive inputs deliberately mean "preserve the stored value".
+            // Removal requires a separate, explicit flow and is not performed here.
+            if (!string.IsNullOrWhiteSpace(input.ConsumerKey))
+            {
+                credentialPayload["consumer_key"] = input.ConsumerKey.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(input.CertificateId))
+            {
+                credentialPayload["certificate_id"] = input.CertificateId.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(input.ConsumerSecret))
+            {
+                credentialPayload["consumer_secret_configured"] = true;
+                credentialPayload["consumer_secret_fingerprint"] = SerproSecretProtector.Fingerprint(input.ConsumerSecret, _secretPepper);
+                credentialPayload["consumer_secret_reference"] = SerproSecretProtector.ReferenceOrDefault(
+                    input.ConsumerSecretReference,
+                    "platform",
+                    payload.environment);
+            }
+            else if (!string.IsNullOrWhiteSpace(input.ConsumerSecretReference))
+            {
+                credentialPayload["consumer_secret_reference"] = input.ConsumerSecretReference.Trim();
+                credentialPayload["consumer_secret_configured"] = existingCredential.ValueKind != JsonValueKind.Undefined
+                    && GetBool(existingCredential, "consumer_secret_configured");
+            }
+
+            if (existingCredential.ValueKind == JsonValueKind.Undefined)
+            {
+                await PostAsync(
+                    "serpro_platform_credentials?on_conflict=contract_id,environment",
+                    credentialPayload,
+                    cancellationToken,
+                    prefer: "resolution=merge-duplicates,return=representation");
+            }
+            else
+            {
+                await PatchAsync(
+                    $"serpro_platform_credentials?contract_id=eq.{PlatformContractId}&environment=eq.{Escape(payload.environment)}",
+                    credentialPayload,
+                    cancellationToken);
+            }
         }
 
         await AuditAsync(null, null, userId, "serpro.platform_contract.updated", "serpro_platform_contracts", PlatformContractId, null, null, new { mode = "admin" }, cancellationToken);
@@ -186,6 +247,34 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
             cancellationToken);
     }
 
+    public async Task<List<JsonElement>> ListAllOrganizationSettingsAsync(CancellationToken cancellationToken)
+    {
+        return await GetArrayAsync(
+            "serpro_organization_settings?select=organization_id,plan_code,access_mode,status,managed_mode_enabled,direct_mode_enabled,environment,updated_at&order=updated_at.desc",
+            cancellationToken);
+    }
+
+    public async Task<List<JsonElement>> ListAdminRequestsAsync(CancellationToken cancellationToken)
+    {
+        return await GetArrayAsync(
+            "serpro_requests?select=id,organization_id,client_id,service_id,billing_mode,environment,status,cost_amount,sale_amount,margin_amount,provider_status,provider_message,correlation_id,created_at&order=created_at.desc&limit=100",
+            cancellationToken);
+    }
+
+    public async Task<List<JsonElement>> ListAdminUsageAsync(CancellationToken cancellationToken)
+    {
+        return await GetArrayAsync(
+            "serpro_usage_records?select=id,organization_id,client_id,service_id,billing_mode,environment,quantity,provider_cost,sale_amount,margin_amount,usage_date,created_at&order=created_at.desc&limit=100",
+            cancellationToken);
+    }
+
+    public async Task<List<JsonElement>> ListAdminAuditLogsAsync(CancellationToken cancellationToken)
+    {
+        return await GetArrayAsync(
+            "serpro_audit_logs?select=id,organization_id,client_id,actor_user_id,event_type,entity_type,entity_id,billing_mode,service_id,metadata,created_at&order=created_at.desc&limit=100",
+            cancellationToken);
+    }
+
     public async Task<SerproOrganizationSettingsDto> GetOrganizationSettingsAsync(
         string organizationId,
         CancellationToken cancellationToken)
@@ -251,15 +340,18 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         return MapSettings(rows[0]);
     }
 
-    public async Task<SerproCredentialStatusDto> GetManagedCredentialStatusAsync(CancellationToken cancellationToken)
+    public async Task<SerproCredentialStatusDto> GetManagedCredentialStatusAsync(
+        string environment,
+        CancellationToken cancellationToken)
     {
+        var normalizedEnvironment = NormalizeEnvironment(environment);
         var row = await GetSingleAsync(
-            $"serpro_platform_credentials?select=*&contract_id=eq.{PlatformContractId}&order=updated_at.desc&limit=1",
+            $"serpro_platform_credentials?select=environment,status,consumer_key,consumer_secret_configured,certificate_id,last_test_status,last_test_message,contract_cnpj&contract_id=eq.{PlatformContractId}&environment=eq.{Escape(normalizedEnvironment)}",
             cancellationToken);
 
         return row.ValueKind == JsonValueKind.Undefined
-            ? new SerproCredentialStatusDto("cont_hub", "homologacao", "draft", false, false, "", false, "", "")
-            : MapCredential("cont_hub", row);
+            ? new SerproCredentialStatusDto("cont_hub", normalizedEnvironment, "draft", false, false, "", false, "", "")
+            : MapCredential("cont_hub", row) with { Environment = normalizedEnvironment };
     }
 
     public async Task<SerproCredentialStatusDto> GetDirectCredentialStatusAsync(
@@ -267,13 +359,14 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         string environment,
         CancellationToken cancellationToken)
     {
+        var normalizedEnvironment = NormalizeEnvironment(environment);
         var row = await GetSingleAsync(
-            $"serpro_organization_credentials?select=*&organization_id=eq.{Escape(organizationId)}&environment=eq.{Escape(NormalizeEnvironment(environment))}",
+            $"serpro_organization_credentials?select=*&organization_id=eq.{Escape(organizationId)}&environment=eq.{Escape(normalizedEnvironment)}",
             cancellationToken);
 
         return row.ValueKind == JsonValueKind.Undefined
-            ? new SerproCredentialStatusDto("contador", NormalizeEnvironment(environment), "draft", false, false, "", false, "", "")
-            : MapCredential("contador", row);
+            ? new SerproCredentialStatusDto("contador", normalizedEnvironment, "draft", false, false, "", false, "", "")
+            : MapCredential("contador", row) with { Environment = normalizedEnvironment };
     }
 
     public async Task<SerproCredentialStatusDto> UpsertDirectCredentialAsync(
@@ -282,25 +375,62 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         CancellationToken cancellationToken)
     {
         var environment = NormalizeEnvironment(input.Environment);
-        var rows = await PostAsync(
-            "serpro_organization_credentials?on_conflict=organization_id,environment",
-            new
-            {
-                certificate_id = EmptyToNull(input.CertificateId),
-                consumer_key = input.ConsumerKey ?? "",
-                consumer_secret_configured = !string.IsNullOrWhiteSpace(input.ConsumerSecret) || !string.IsNullOrWhiteSpace(input.ConsumerSecretReference),
-                consumer_secret_fingerprint = SerproSecretProtector.Fingerprint(input.ConsumerSecret ?? "", _secretPepper),
-                consumer_secret_reference = SerproSecretProtector.ReferenceOrDefault(input.ConsumerSecretReference, input.OrganizationId, environment),
-                contract_cnpj = NormalizeDigits(input.ContractCnpj),
-                environment,
-                organization_id = Require(input.OrganizationId, "Organizacao obrigatoria."),
-                status = NormalizeStatus(input.Status),
-                updated_by = EmptyToNull(userId)
-            },
-            cancellationToken,
-            prefer: "resolution=merge-duplicates,return=representation");
+        var organizationId = Require(input.OrganizationId, "Organizacao obrigatoria.");
+        var existingCredential = await GetSingleAsync(
+            $"serpro_organization_credentials?select=*&organization_id=eq.{Escape(organizationId)}&environment=eq.{Escape(environment)}",
+            cancellationToken);
+        var credentialPayload = new Dictionary<string, object?>
+        {
+            ["contract_cnpj"] = NormalizeDigits(input.ContractCnpj),
+            ["environment"] = environment,
+            ["organization_id"] = organizationId,
+            ["status"] = NormalizeStatus(input.Status),
+            ["updated_by"] = EmptyToNull(userId)
+        };
 
-        await AuditAsync(input.OrganizationId, null, userId, "serpro.direct_credential.updated", "serpro_organization_credentials", Get(rows[0], "id"), "direct_serpro", null, new { environment }, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(input.ConsumerKey))
+        {
+            credentialPayload["consumer_key"] = input.ConsumerKey.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.CertificateId))
+        {
+            credentialPayload["certificate_id"] = input.CertificateId.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.ConsumerSecret))
+        {
+            credentialPayload["consumer_secret_configured"] = true;
+            credentialPayload["consumer_secret_fingerprint"] = SerproSecretProtector.Fingerprint(input.ConsumerSecret, _secretPepper);
+            credentialPayload["consumer_secret_reference"] = SerproSecretProtector.ReferenceOrDefault(
+                input.ConsumerSecretReference,
+                organizationId,
+                environment);
+        }
+        else if (!string.IsNullOrWhiteSpace(input.ConsumerSecretReference))
+        {
+            credentialPayload["consumer_secret_configured"] = true;
+            credentialPayload["consumer_secret_reference"] = input.ConsumerSecretReference.Trim();
+        }
+
+        List<JsonElement> rows;
+        if (existingCredential.ValueKind == JsonValueKind.Undefined)
+        {
+            rows = await PostAsync(
+                "serpro_organization_credentials?on_conflict=organization_id,environment",
+                credentialPayload,
+                cancellationToken,
+                prefer: "resolution=merge-duplicates,return=representation");
+        }
+        else
+        {
+            rows = await PatchAsync(
+                $"serpro_organization_credentials?organization_id=eq.{Escape(organizationId)}&environment=eq.{Escape(environment)}",
+                credentialPayload,
+                cancellationToken);
+        }
+
+        await AuditAsync(organizationId, null, userId, "serpro.direct_credential.updated", "serpro_organization_credentials", Get(rows[0], "id"), "direct_serpro", null, new { environment }, cancellationToken);
         return MapCredential("contador", rows[0]);
     }
 
@@ -465,7 +595,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         CancellationToken cancellationToken)
     {
         var settings = await GetOrganizationSettingsAsync(input.OrganizationId, cancellationToken);
-        var managed = await GetManagedCredentialStatusAsync(cancellationToken);
+        var managed = await GetManagedCredentialStatusAsync(settings.Environment, cancellationToken);
         var direct = await GetDirectCredentialStatusAsync(input.OrganizationId, settings.Environment, cancellationToken);
         var localAgent = await GetLocalAgentAsync(input.OrganizationId, cancellationToken);
         var resolved = SerproDomainRules.ResolveMode(settings, managed, direct, localAgent);
@@ -538,7 +668,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         CancellationToken cancellationToken)
     {
         var settings = await GetOrganizationSettingsAsync(organizationId, cancellationToken);
-        var managed = await GetManagedCredentialStatusAsync(cancellationToken);
+        var managed = await GetManagedCredentialStatusAsync(settings.Environment, cancellationToken);
         var direct = await GetDirectCredentialStatusAsync(organizationId, settings.Environment, cancellationToken);
         var localAgent = await GetLocalAgentAsync(organizationId, cancellationToken);
         var resolved = SerproDomainRules.ResolveMode(settings, managed, direct, localAgent);
@@ -929,6 +1059,11 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
+            _logger.LogError(
+                "Supabase SERPRO GET {Path} falhou com HTTP {StatusCode}: {Error}",
+                path,
+                (int)response.StatusCode,
+                ErrorMessage(json, "Resposta sem detalhe."));
             throw new InvalidOperationException(ErrorMessage(json, "Nao foi possivel consultar o Supabase."));
         }
 
@@ -973,6 +1108,12 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
+            _logger.LogError(
+                "Supabase SERPRO {Method} {Path} falhou com HTTP {StatusCode}: {Error}",
+                method.Method,
+                path,
+                (int)response.StatusCode,
+                ErrorMessage(json, "Resposta sem detalhe."));
             throw new InvalidOperationException(ErrorMessage(json, "Nao foi possivel gravar no Supabase."));
         }
 
@@ -1078,12 +1219,12 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
             Get(row, "status", "draft"),
             !string.IsNullOrWhiteSpace(Get(row, "consumer_key")),
             GetBool(row, "consumer_secret_configured"),
-            Get(row, "consumer_secret_reference"),
+            "",
             !string.IsNullOrWhiteSpace(Get(row, "certificate_id")),
             Get(row, "last_test_status"),
             Get(row, "last_test_message"),
             Get(row, "contract_cnpj"),
-            MaskKey(Get(row, "consumer_key")));
+            "");
     }
 
     private static SerproPricingDto MapPricing(JsonElement row)
@@ -1147,13 +1288,6 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
     private static string NormalizeDigits(string value)
     {
         return new string((value ?? "").Where(char.IsDigit).ToArray());
-    }
-
-    private static string MaskKey(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return "";
-        var trimmed = value.Trim();
-        return trimmed.Length <= 6 ? "******" : $"{trimmed[..3]}...{trimmed[^3..]}";
     }
 
     private static string NormalizeDocumentType(string value)

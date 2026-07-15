@@ -74,6 +74,17 @@ export interface SerproCredentialStatus {
   consumerKeyMasked: string
 }
 
+export interface SerproAdminCredentialStatus {
+  available: boolean
+  environment: SerproEnvironment
+  status: SerproStatus
+  consumerKeyConfigured: boolean
+  consumerSecretConfigured: boolean
+  certificateConfigured: boolean
+  lastTestStatus: string
+  lastTestMessage: string
+}
+
 export interface SerproWallet {
   organizationId: string
   balance: number
@@ -111,6 +122,58 @@ export interface SerproPairingKeyResult {
   pairingKeyPrefix: string
   expiresAt: string
   message: string
+}
+
+export interface SerproAdminRequest {
+  id: string
+  organization_id: string
+  client_id: string | null
+  service_id: string
+  billing_mode: SerproBillingMode
+  environment: SerproEnvironment
+  status: string
+  cost_amount: number
+  sale_amount: number
+  margin_amount: number
+  provider_status: string
+  provider_message: string
+  correlation_id: string
+  created_at: string
+}
+
+export interface SerproAdminUsageRecord {
+  id: string
+  organization_id: string
+  client_id: string | null
+  service_id: string
+  billing_mode: SerproBillingMode
+  environment: SerproEnvironment
+  quantity: number
+  provider_cost: number
+  sale_amount: number
+  margin_amount: number
+  usage_date: string
+  created_at: string
+}
+
+export interface SerproAdminAuditLog {
+  id: string
+  organization_id: string | null
+  client_id: string | null
+  actor_user_id: string | null
+  event_type: string
+  entity_type: string
+  entity_id: string
+  billing_mode: SerproBillingMode | null
+  service_id: string | null
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
+export interface SerproAdminActivity {
+  auditLogs: SerproAdminAuditLog[]
+  requests: SerproAdminRequest[]
+  usage: SerproAdminUsageRecord[]
 }
 
 export interface SerproSettingsResponse {
