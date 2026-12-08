@@ -46,7 +46,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         var payload = new
         {
             name = Require(input.Name, "Informe o nome do contrato."),
-            contract_cnpj = NormalizeDigits(input.ContractCnpj),
+            contract_cnpj = NormalizeContractCnpj(input.ContractCnpj),
             environment = NormalizeEnvironment(input.Environment),
             status = NormalizeStatus(input.Status),
             allow_managed_mode = input.AllowManagedMode,
@@ -291,7 +291,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
                 consumer_secret_configured = !string.IsNullOrWhiteSpace(input.ConsumerSecret) || !string.IsNullOrWhiteSpace(input.ConsumerSecretReference),
                 consumer_secret_fingerprint = SerproSecretProtector.Fingerprint(input.ConsumerSecret ?? "", _secretPepper),
                 consumer_secret_reference = SerproSecretProtector.ReferenceOrDefault(input.ConsumerSecretReference, input.OrganizationId, environment),
-                contract_cnpj = NormalizeDigits(input.ContractCnpj),
+                contract_cnpj = NormalizeContractCnpj(input.ContractCnpj),
                 environment,
                 organization_id = Require(input.OrganizationId, "Organizacao obrigatoria."),
                 status = NormalizeStatus(input.Status),
@@ -507,7 +507,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
                 billing_mode = resolved.BillingMode,
                 certificate_id = EmptyToNull(input.CertificateId),
                 client_id = EmptyToNull(input.ClientId),
-                cnpj = NormalizeDigits(input.Cnpj ?? ""),
+                cnpj = NormalizeContractCnpj(input.Cnpj ?? ""),
                 cost_amount = providerCost,
                 endpoint = "pending-official-serpro-provider",
                 environment = settings.Environment,
@@ -556,7 +556,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         CancellationToken cancellationToken)
     {
         return await GetArrayAsync(
-            $"clients?select=id,company_name,cnpj,email&organization_id=eq.{Escape(organizationId)}&active=eq.true&order=company_name.asc",
+            $"clients?select=id,organization_id,company_name,cnpj,email&organization_id=eq.{Escape(organizationId)}&active=eq.true&order=company_name.asc",
             cancellationToken);
     }
 
@@ -690,7 +690,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
                 source = "ecac_manual_download",
                 storage_bucket = "revenue-documents",
                 storage_path = storagePath,
-                tax_id = NormalizeDigits(item.TaxId),
+                tax_id = item.TaxId ?? "",
                 uploaded_by = EmptyToNull(userId)
             },
             cancellationToken);
@@ -744,7 +744,7 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
                 service_name = item.ServiceName ?? "",
                 storage_bucket = string.IsNullOrWhiteSpace(storagePath) ? "" : "revenue-documents",
                 storage_path = storagePath,
-                tax_id = NormalizeDigits(item.TaxId)
+                tax_id = item.TaxId ?? ""
             },
             cancellationToken,
             prefer: "return=minimal");
@@ -1144,9 +1144,14 @@ public sealed class SupabaseSerproRepository(IHttpClientFactory httpClientFactor
         return value is "active" or "paused" or "blocked" or "disabled" ? value : "draft";
     }
 
-    private static string NormalizeDigits(string value)
+    public static string NormalizeContractCnpj(string value)
     {
-        return new string((value ?? "").Where(char.IsDigit).ToArray());
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        if (!FiscalIdentifier.IsValidCnpj(value))
+        {
+            throw new InvalidOperationException("Informe um CNPJ valido para o contrato ou requisicao SERPRO.");
+        }
+        return FiscalIdentifier.NormalizeCnpj(value);
     }
 
     private static string MaskKey(string value)

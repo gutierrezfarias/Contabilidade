@@ -71,7 +71,7 @@ public static class ManualRevenueImportRules
             return "";
         }
 
-        return StableKey(provider, documentType, NormalizeDigits(taxId), officialId, revenueCode, competence);
+        return StableKey(provider, documentType, NormalizeTaxIdentifierForKey(taxId), officialId, revenueCode, competence);
     }
 
     public static string BuildLogicalKey(
@@ -87,7 +87,7 @@ public static class ManualRevenueImportRules
     {
         return StableKey(
             organizationId,
-            string.IsNullOrWhiteSpace(clientId) ? NormalizeDigits(taxId) : clientId,
+            string.IsNullOrWhiteSpace(clientId) ? NormalizeTaxIdentifierForKey(taxId) : clientId,
             provider,
             NormalizeDocumentType(documentType),
             competence,
@@ -113,9 +113,13 @@ public static class ManualRevenueImportRules
         return values.Select(value => (value ?? "").Trim()).FirstOrDefault(value => value.Length > 0) ?? "";
     }
 
-    private static string NormalizeDigits(string value)
+    private static string NormalizeTaxIdentifierForKey(string value)
     {
-        return new string((value ?? "").Where(char.IsDigit).ToArray());
+        var raw = value ?? "";
+        var type = FiscalIdentifier.DetectType(raw);
+        if (type == FiscalIdentifierType.Cnpj && FiscalIdentifier.IsValidCnpj(raw)) return FiscalIdentifier.NormalizeCnpj(raw);
+        if (type == FiscalIdentifierType.Cpf && FiscalIdentifier.IsValidCpf(raw)) return FiscalIdentifier.NormalizeCpf(raw);
+        return raw.Trim().ToUpperInvariant();
     }
 
     private static string NormalizeDocumentType(string value)

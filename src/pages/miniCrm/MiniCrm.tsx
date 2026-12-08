@@ -14,7 +14,7 @@ import {
 } from '../../services/miniCrmService'
 import { resolveOrganizationId } from '../../services/platformService'
 import type { MiniCrmLead, MiniCrmStage } from '../../types/miniCrm'
-import { formatCnpj, formatPhone, isValidEmail } from '../../utils/formatters'
+import { formatCnpjInput, formatPhone, isValidEmail } from '../../utils/formatters'
 
 const stages: MiniCrmStage[] = ['Lead', 'Qualificado', 'Proposta', 'Cliente', 'Perdido']
 
@@ -83,7 +83,7 @@ export function MiniCrm() {
   function updateField(field: keyof MiniCrmLeadInput, value: string | number) {
     const nextValue =
       field === 'cnpj'
-        ? formatCnpj(String(value))
+        ? formatCnpjInput(String(value))
         : field === 'phone'
           ? formatPhone('BR', String(value))
           : value

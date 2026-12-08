@@ -15,7 +15,8 @@ import { formatMonthlyPrice, getApplication, purchasableApplications } from '../
 import { paymentService } from '../../services/paymentService'
 import { lookupCompanyAddress } from '../../services/postalCodeService'
 import type { PaymentMethod } from '../../types/payments'
-import { formatCnpj, formatPhone, formatPostalCode, isValidEmail } from '../../utils/formatters'
+import { formatCnpjInput, formatPhone, formatPostalCode, isValidEmail } from '../../utils/formatters'
+import { isValidCnpj, normalizeCnpj } from '../../utils/fiscalIdentifiers'
 
 interface CardForm {
   holder: string
@@ -121,7 +122,7 @@ export function Payments() {
         : field === 'phone'
         ? formatPhone('BR', value)
         : field === 'cnpj'
-        ? formatCnpj(value)
+        ? formatCnpjInput(value)
         : value
 
     setAccountProfile((current) => (current ? { ...current, [field]: nextValue } : current))
@@ -168,14 +169,19 @@ export function Payments() {
       return
     }
 
-    if (accountProfile.cnpj && accountProfile.cnpj.replace(/\D/g, '').length !== 14) {
-      setAccountError('Informe um CNPJ valido com 14 numeros.')
+    if (accountProfile.cnpj && !isValidCnpj(accountProfile.cnpj)) {
+      setAccountError('Informe um CNPJ com formato e digitos verificadores validos.')
       return
+    }
+
+    const normalizedProfile = {
+      ...accountProfile,
+      cnpj: accountProfile.cnpj ? normalizeCnpj(accountProfile.cnpj) : '',
     }
 
     setIsSavingAccount(true)
     try {
-      await saveAccountProfile(accountProfile)
+      await saveAccountProfile(normalizedProfile)
       const refreshedProfile = await loadAccountProfile()
       setAccountProfile(refreshedProfile)
       setAccountFeedback('Minha conta salva com sucesso.')

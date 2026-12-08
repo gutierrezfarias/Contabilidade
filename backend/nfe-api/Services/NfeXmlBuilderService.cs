@@ -29,7 +29,7 @@ public sealed class NfeXmlBuilderService(IConfiguration configuration)
         var accessKeyWithoutDv = string.Concat(
             cUf,
             emissionDate.ToString("yyMM"),
-            NfeText.Digits(company.Cnpj),
+            FiscalIdentifier.NormalizeCnpj(company.Cnpj),
             "55",
             serie,
             number,
@@ -146,7 +146,7 @@ public sealed class NfeXmlBuilderService(IConfiguration configuration)
     {
         return new XElement(
             NfeNs + "emit",
-            new XElement(NfeNs + "CNPJ", NfeText.Digits(company.Cnpj)),
+            new XElement(NfeNs + "CNPJ", FiscalIdentifier.NormalizeCnpj(company.Cnpj)),
             new XElement(NfeNs + "xNome", company.CompanyName.Trim()),
             new XElement(
                 NfeNs + "enderEmit",
@@ -167,10 +167,11 @@ public sealed class NfeXmlBuilderService(IConfiguration configuration)
 
     private XElement Dest(NfeParty party)
     {
-        var document = NfeText.Digits(party.Documento);
+        var documentType = FiscalIdentifier.DetectType(party.Documento);
+        var document = FiscalIdentifier.NormalizeTaxIdentifier(party.Documento);
         return new XElement(
             NfeNs + "dest",
-            document.Length == 11 ? new XElement(NfeNs + "CPF", document) : new XElement(NfeNs + "CNPJ", document),
+            documentType == FiscalIdentifierType.Cpf ? new XElement(NfeNs + "CPF", document) : new XElement(NfeNs + "CNPJ", document),
             new XElement(NfeNs + "xNome", party.Nome.Trim()),
             new XElement(
                 NfeNs + "enderDest",
@@ -332,13 +333,18 @@ public sealed class NfeXmlBuilderService(IConfiguration configuration)
 
     private XElement Transp(NfeTransport transport)
     {
-        var document = NfeText.Digits(transport.TransportadoraDocumento);
+        var documentType = string.IsNullOrWhiteSpace(transport.TransportadoraDocumento)
+            ? FiscalIdentifierType.Unknown
+            : FiscalIdentifier.DetectType(transport.TransportadoraDocumento);
+        var document = documentType == FiscalIdentifierType.Unknown
+            ? ""
+            : FiscalIdentifier.NormalizeTaxIdentifier(transport.TransportadoraDocumento);
         var transportadora = string.IsNullOrWhiteSpace(transport.TransportadoraNome)
             ? null
             : new XElement(
                 NfeNs + "transporta",
-                document.Length == 14 ? new XElement(NfeNs + "CNPJ", document) : null,
-                document.Length == 11 ? new XElement(NfeNs + "CPF", document) : null,
+                documentType == FiscalIdentifierType.Cnpj ? new XElement(NfeNs + "CNPJ", document) : null,
+                documentType == FiscalIdentifierType.Cpf ? new XElement(NfeNs + "CPF", document) : null,
                 new XElement(NfeNs + "xNome", transport.TransportadoraNome.Trim()),
                 string.IsNullOrWhiteSpace(transport.TransportadoraIe) ? null : new XElement(NfeNs + "IE", NfeText.Digits(transport.TransportadoraIe)),
                 string.IsNullOrWhiteSpace(transport.TransportadoraEndereco) ? null : new XElement(NfeNs + "xEnder", transport.TransportadoraEndereco.Trim()),
@@ -431,7 +437,9 @@ public sealed class NfeXmlBuilderService(IConfiguration configuration)
     {
         var errors = new List<string>();
 
-        AddIf(errors, NfeText.Digits(company.Cnpj).Length != 14, "Empresa sem CNPJ valido.");
+        AddIf(errors, !FiscalIdentifier.IsValidCnpj(company.Cnpj), "Empresa sem CNPJ valido.");
+        AddIf(errors, FiscalIdentifier.IsValidCnpj(company.Cnpj) && !FiscalIdentifier.IsNumericCnpj(company.Cnpj),
+            "CNPJ alfanumerico aceito no cadastro, mas o schema NF-e local TCnpj/TChNFe ainda exige somente numeros.");
         AddIf(errors, string.IsNullOrWhiteSpace(company.StateRegistration), "Empresa sem Inscricao Estadual.");
         AddIf(errors, string.IsNullOrWhiteSpace(company.CityIbgeCode), "Empresa sem codigo IBGE do municipio.");
         AddIf(errors, string.IsNullOrWhiteSpace(company.Address), "Empresa sem endereco.");
@@ -442,7 +450,25 @@ public sealed class NfeXmlBuilderService(IConfiguration configuration)
         AddIf(errors, string.IsNullOrWhiteSpace(NfeText.Digits(note.Serie)), "Serie da NF-e nao informada.");
         AddIf(errors, string.IsNullOrWhiteSpace(NfeText.Digits(note.Numero)), "Numero da NF-e nao informado.");
         AddIf(errors, string.IsNullOrWhiteSpace(note.Destinatario.Nome), "Destinatario sem nome.");
-        AddIf(errors, NfeText.Digits(note.Destinatario.Documento).Length is not (11 or 14), "Destinatario sem CPF/CNPJ valido.");
+        var recipientType = FiscalIdentifier.DetectType(note.Destinatario.Documento);
+        AddIf(errors,
+            recipientType == FiscalIdentifierType.Unknown
+            || recipientType == FiscalIdentifierType.Cpf && !FiscalIdentifier.IsValidCpf(note.Destinatario.Documento)
+            || recipientType == FiscalIdentifierType.Cnpj && !FiscalIdentifier.IsValidCnpj(note.Destinatario.Documento),
+            "Destinatario sem CPF/CNPJ valido.");
+        AddIf(errors, recipientType == FiscalIdentifierType.Cnpj && !FiscalIdentifier.IsNumericCnpj(note.Destinatario.Documento),
+            "CNPJ alfanumerico do destinatario ainda nao e aceito pelo schema NF-e local.");
+        if (!string.IsNullOrWhiteSpace(note.Transporte.TransportadoraDocumento))
+        {
+            var carrierType = FiscalIdentifier.DetectType(note.Transporte.TransportadoraDocumento);
+            AddIf(errors,
+                carrierType == FiscalIdentifierType.Unknown
+                || carrierType == FiscalIdentifierType.Cpf && !FiscalIdentifier.IsValidCpf(note.Transporte.TransportadoraDocumento)
+                || carrierType == FiscalIdentifierType.Cnpj && !FiscalIdentifier.IsValidCnpj(note.Transporte.TransportadoraDocumento),
+                "Transportadora sem CPF/CNPJ valido.");
+            AddIf(errors, carrierType == FiscalIdentifierType.Cnpj && !FiscalIdentifier.IsNumericCnpj(note.Transporte.TransportadoraDocumento),
+                "CNPJ alfanumerico da transportadora ainda nao e aceito pelo schema NF-e local.");
+        }
         AddIf(errors, string.IsNullOrWhiteSpace(note.Destinatario.CodigoMunicipioIbge), "Destinatario sem codigo IBGE do municipio.");
         AddIf(errors, string.IsNullOrWhiteSpace(note.Destinatario.Uf), "Destinatario sem UF.");
         AddIf(errors, note.Itens.Count == 0, "NF-e sem produtos/servicos.");
@@ -480,7 +506,7 @@ public sealed class NfeXmlBuilderService(IConfiguration configuration)
     private static string DestinationType(SupabaseCompany company, NfePayload note)
     {
         if (company.State.Equals(note.Destinatario.Uf, StringComparison.OrdinalIgnoreCase)) return "1";
-        return NfeText.Digits(note.Destinatario.Documento).Length == 14 ? "2" : "2";
+        return "2";
     }
 
     private static decimal ProductTotal(NfeItem item) =>

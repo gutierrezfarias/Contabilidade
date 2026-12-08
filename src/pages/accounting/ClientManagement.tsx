@@ -42,7 +42,8 @@ import type {
   DigitalCertificate,
 } from '../../types/accounting'
 import type { FiscalCompanyProfile, FiscalProduct, FiscalRule } from '../../types/fiscal'
-import { formatCnpj, formatPhone, formatPostalCode, isValidEmail } from '../../utils/formatters'
+import { formatCnpj, formatCnpjInput, formatPhone, formatPostalCode, isValidEmail } from '../../utils/formatters'
+import { isValidCnpj, normalizeCnpj } from '../../utils/fiscalIdentifiers'
 
 type ManagementTab = 'cadastros' | 'pagamentos' | 'certificados'
 type ClientForm = Omit<AccountingClient, 'id' | 'organizationId' | 'active'>
@@ -204,6 +205,16 @@ function readFileAsDataUrl(file: File) {
     reader.onerror = () => reject(new Error('Nao foi possivel ler o arquivo.'))
     reader.readAsDataURL(file)
   })
+}
+
+function certificateReferenceKey(cnpj: string | undefined, fallback: string | null | undefined) {
+  try {
+    const canonical = normalizeCnpj(cnpj ?? '')
+    if (canonical) return encodeURIComponent(canonical)
+  } catch {
+    // Cadastros historicos invalidos usam o ID, sem descartar letras.
+  }
+  return encodeURIComponent(fallback || 'cliente')
 }
 
 function certificateState(certificates: DigitalCertificate[]) {
@@ -485,7 +496,7 @@ export function ClientManagement({ initialTab = 'cadastros' }: ClientManagementP
         : field === 'phone'
           ? formatPhone('BR', value)
           : field === 'cnpj'
-            ? formatCnpj(value)
+            ? formatCnpjInput(value)
           : value
 
     setForm((current) => ({ ...current, [field]: nextValue }))
@@ -564,7 +575,7 @@ export function ClientManagement({ initialTab = 'cadastros' }: ClientManagementP
       setError('')
       if (!secureReference) {
         const selectedClient = clients.find((client) => client.id === selectedClientId)
-        const clientKey = selectedClient?.cnpj.replace(/\D/g, '') || selectedClientId || 'cliente'
+        const clientKey = certificateReferenceKey(selectedClient?.cnpj, selectedClientId)
         setSecureReference(`vault://certificados/${clientKey}/${file.name}`)
       }
     } catch (uploadError) {
@@ -646,10 +657,12 @@ export function ClientManagement({ initialTab = 'cadastros' }: ClientManagementP
       return
     }
 
-    if (form.cnpj.replace(/\D/g, '').length !== 14) {
-      setError('Informe um CNPJ valido com 14 numeros.')
+    if (!isValidCnpj(form.cnpj)) {
+      setError('Informe um CNPJ com formato e digitos verificadores validos.')
       return
     }
+
+    const canonicalCnpj = normalizeCnpj(form.cnpj)
 
     if (!isValidEmail(form.email)) {
       setError('Informe um e-mail valido para o cliente.')
@@ -662,10 +675,10 @@ export function ClientManagement({ initialTab = 'cadastros' }: ClientManagementP
     try {
       let savedClientId = editingId
       if (editingId) {
-        await updateAccountingClient(editingId, form)
+        await updateAccountingClient(editingId, { ...form, cnpj: canonicalCnpj })
         setFeedback('Cliente atualizado com sucesso.')
       } else {
-        savedClientId = await createAccountingClient(organizationId, form)
+        savedClientId = await createAccountingClient(organizationId, { ...form, cnpj: canonicalCnpj })
         setFeedback('Cliente cadastrado com sucesso.')
       }
 
@@ -955,7 +968,7 @@ export function ClientManagement({ initialTab = 'cadastros' }: ClientManagementP
     setIssuer('')
     setStateUf(client.state)
     setMunicipalCode('')
-    setSecureReference(`vault://certificados/${client.cnpj.replace(/\D/g, '') || client.id}`)
+    setSecureReference(`vault://certificados/${certificateReferenceKey(client.cnpj, client.id)}`)
     setCertificatePassword('')
     setShowCertificatePassword(false)
     setVisibleCertificatePasswordId(null)

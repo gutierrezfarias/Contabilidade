@@ -1,4 +1,5 @@
 import type { FiscalCompanyProfileInput, FiscalProductInput, FiscalRuleInput } from '../types/fiscal'
+import { isValidCnpj } from './fiscalIdentifiers'
 
 function digits(value: string) {
   return value.replace(/\D/g, '')
@@ -7,7 +8,7 @@ function digits(value: string) {
 export function validateFiscalProfile(profile: FiscalCompanyProfileInput) {
   const errors: string[] = []
 
-  if (digits(profile.cnpj).length !== 14) errors.push('CNPJ do perfil fiscal deve possuir 14 digitos.')
+  if (!isValidCnpj(profile.cnpj)) errors.push('CNPJ do perfil fiscal invalido.')
   if (!profile.stateUf.trim() || profile.stateUf.trim().length !== 2) errors.push('UF do perfil fiscal deve possuir 2 letras.')
   if (digits(profile.cityIbgeCode).length !== 7) errors.push('Codigo IBGE do municipio deve possuir 7 digitos.')
   if (!profile.taxRegime || profile.taxRegime === 'Nao informado') errors.push('Informe o regime tributario.')

@@ -16,6 +16,12 @@ public sealed class SupabaseDfeRepository(IHttpClientFactory httpClientFactory)
         ?? Environment.GetEnvironmentVariable("VITE_SUPABASE_URL")
         ?? "").TrimEnd('/');
 
+    public static string BuildSyncScopeFilter(string organizationId, string clientId, string certificateId, string environment) =>
+        $"organization_id=eq.{Uri.EscapeDataString(organizationId)}&client_id=eq.{Uri.EscapeDataString(clientId)}&certificate_id=eq.{Uri.EscapeDataString(certificateId)}&environment=eq.{Uri.EscapeDataString(NormalizeEnvironment(environment))}";
+
+    public static string BuildLockIdentity(DfeSyncState state) =>
+        $"{state.OrganizationId}|{state.ClientId}|{state.CertificateId}|{NormalizeEnvironment(state.Environment)}";
+
     public async Task<DfeSyncState> GetOrCreateSyncStateAsync(
         SupabaseCompany company,
         SupabaseCertificate certificate,
@@ -23,7 +29,7 @@ public sealed class SupabaseDfeRepository(IHttpClientFactory httpClientFactory)
         CancellationToken cancellationToken)
     {
         var existing = await GetSingleAsync(
-            $"nfe_dfe_sync_states?select=*&organization_id=eq.{Uri.EscapeDataString(company.OrganizationId)}&client_id=eq.{Uri.EscapeDataString(company.Id)}&certificate_id=eq.{Uri.EscapeDataString(certificate.Id)}&environment=eq.{Uri.EscapeDataString(NormalizeEnvironment(certificate.Environment))}",
+            $"nfe_dfe_sync_states?select=*&{BuildSyncScopeFilter(company.OrganizationId, company.Id, certificate.Id, certificate.Environment)}",
             cancellationToken);
 
         if (existing.ValueKind != JsonValueKind.Undefined)
@@ -39,7 +45,7 @@ public sealed class SupabaseDfeRepository(IHttpClientFactory httpClientFactory)
                 $"nfe_dfe_sync_states?id=eq.{Uri.EscapeDataString(Get(existing, "id"))}",
                 new
                 {
-                    cnpj = NfeText.Digits(company.Cnpj),
+                    cnpj = FiscalIdentifier.NormalizeCnpj(company.Cnpj),
                     consecutive_errors = 0,
                     last_nsu = "000000000000000",
                     last_status_code = "",
@@ -62,7 +68,7 @@ public sealed class SupabaseDfeRepository(IHttpClientFactory httpClientFactory)
             {
                 certificate_id = certificate.Id,
                 client_id = company.Id,
-                cnpj = NfeText.Digits(company.Cnpj),
+                cnpj = FiscalIdentifier.NormalizeCnpj(company.Cnpj),
                 environment = NormalizeEnvironment(certificate.Environment),
                 organization_id = company.OrganizationId,
                 status = "idle"
@@ -101,7 +107,7 @@ public sealed class SupabaseDfeRepository(IHttpClientFactory httpClientFactory)
         }
 
         var activeLock = await GetSingleAsync(
-            $"nfe_dfe_sync_states?select=*&cnpj=eq.{Uri.EscapeDataString(state.Cnpj)}&environment=eq.{Uri.EscapeDataString(state.Environment)}&status=eq.running&locked_at=gte.{Uri.EscapeDataString(now.Subtract(DfeSyncPolicy.RunningLockTtl).ToString("O"))}",
+            $"nfe_dfe_sync_states?select=*&{BuildSyncScopeFilter(state.OrganizationId, state.ClientId, state.CertificateId, state.Environment)}&status=eq.running&locked_at=gte.{Uri.EscapeDataString(now.Subtract(DfeSyncPolicy.RunningLockTtl).ToString("O"))}",
             cancellationToken);
         if (activeLock.ValueKind != JsonValueKind.Undefined && Get(activeLock, "id") != state.Id)
         {

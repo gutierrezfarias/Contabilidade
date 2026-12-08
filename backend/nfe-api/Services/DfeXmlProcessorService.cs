@@ -57,7 +57,7 @@ public sealed class DfeXmlProcessorService
                 certificateId,
                 NormalizeNsu(nsu),
                 schema,
-                NfeText.Digits(clientCnpj),
+                FiscalIdentifier.NormalizeCnpj(clientCnpj),
                 fallbackDirection);
             docs.Add(processed);
         }
@@ -135,7 +135,7 @@ public sealed class DfeXmlProcessorService
     {
         var root = xml.Descendants().FirstOrDefault(item => item.Name.LocalName == "resNFe") ?? xml.Root!;
         var accessKey = Value(root, "chNFe");
-        var issuer = Digits(Value(root, "CNPJ") + Value(root, "CPF"));
+        var issuer = ReadTaxIdentifier(root);
         var issueDate = ParseDate(Value(root, "dhEmi"));
         var statusCode = Value(root, "cSitNFe");
         var summary = new
@@ -181,8 +181,8 @@ public sealed class DfeXmlProcessorService
             accessKey = (infNfe.Attribute("Id")?.Value ?? "").Replace("NFe", "", StringComparison.OrdinalIgnoreCase);
         }
 
-        var issuer = Digits(Value(emit, "CNPJ") + Value(emit, "CPF"));
-        var recipient = Digits(Value(dest, "CNPJ") + Value(dest, "CPF"));
+        var issuer = ReadTaxIdentifier(emit);
+        var recipient = ReadTaxIdentifier(dest);
         var cStat = Value(infProt, "cStat");
         var products = infNfe.Descendants()
             .Where(item => item.Name.LocalName == "det")
@@ -235,7 +235,7 @@ public sealed class DfeXmlProcessorService
         var accessKey = Value(infEvento, "chNFe") is { Length: > 0 } key ? key : Value(infRetEvento, "chNFe");
         var eventType = Value(infEvento, "tpEvento") is { Length: > 0 } tp ? tp : Value(infRetEvento, "tpEvento");
         var sequence = int.TryParse(Value(infEvento, "nSeqEvento"), out var seq) ? seq : 1;
-        var cnpj = Digits(Value(infEvento, "CNPJ") + Value(infEvento, "CPF"));
+        var cnpj = ReadTaxIdentifier(infEvento);
         var statusCode = Value(infRetEvento, "cStat");
         var statusMessage = Value(infRetEvento, "xMotivo");
 
@@ -279,7 +279,7 @@ public sealed class DfeXmlProcessorService
             new XAttribute("versao", "1.01"),
             new XElement(NfeNs + "tpAmb", tpAmb),
             new XElement(NfeNs + "cUFAutor", cUf),
-            new XElement(NfeNs + "CNPJ", NfeText.Digits(cnpj)),
+            new XElement(NfeNs + "CNPJ", FiscalIdentifier.NormalizeCnpj(cnpj)),
             queryElement).ToString(SaveOptions.DisableFormatting);
     }
 
@@ -363,5 +363,11 @@ public sealed class DfeXmlProcessorService
             .FirstOrDefault(item => item.Name.LocalName == localName)
             ?.Value.Trim() ?? "";
 
-    private static string Digits(string value) => NfeText.Digits(value);
+    private static string ReadTaxIdentifier(XElement? element)
+    {
+        var cnpj = Value(element, "CNPJ");
+        if (!string.IsNullOrWhiteSpace(cnpj)) return FiscalIdentifier.NormalizeCnpj(cnpj);
+        var cpf = Value(element, "CPF");
+        return string.IsNullOrWhiteSpace(cpf) ? "" : FiscalIdentifier.NormalizeCpf(cpf);
+    }
 }

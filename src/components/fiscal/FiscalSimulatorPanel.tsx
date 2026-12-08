@@ -4,7 +4,8 @@ import { listFiscalProducts } from '../../services/fiscalRepository'
 import type { AccountingClient } from '../../types/accounting'
 import type { FiscalProduct, NfeTaxPreviewResult } from '../../types/fiscal'
 import type { NfeEmissionItem } from '../../types/nfeEmission'
-import { formatCurrencyBRL, onlyDigits } from '../../utils/formatters'
+import { formatCurrencyBRL } from '../../utils/formatters'
+import { normalizeCnpj } from '../../utils/fiscalIdentifiers'
 
 type FiscalSimulatorPanelProps = {
   client: AccountingClient | null
@@ -272,7 +273,7 @@ export function FiscalSimulatorPanel({
           <div className="mt-5 rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
             <p className="font-semibold text-slate-900">{client.companyName}</p>
             <p className="mt-1">CNPJ {client.cnpj || 'Nao informado'} | UF {client.state || '-'}</p>
-            <p className="mt-1">Documento limpo: {onlyDigits(client.cnpj) || 'Nao informado'}</p>
+            <p className="mt-1">Documento canonico: {normalizeCnpj(client.cnpj) || 'Nao informado'}</p>
           </div>
         )}
       </article>

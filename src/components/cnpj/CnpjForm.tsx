@@ -1,4 +1,4 @@
-import { formatCnpj } from '../../utils/formatters'
+import { formatCnpjInput } from '../../utils/formatters'
 
 interface CnpjFormProps {
   cnpj: string
@@ -19,8 +19,8 @@ export function CnpjForm({ cnpj, isLoading, onChange, onClear, onSubmit }: CnpjF
           <input
             className="mt-2 h-12 w-full rounded-xl border border-slate-200 px-4 text-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
             id="cnpj-consulta"
-            onChange={(event) => onChange(formatCnpj(event.target.value))}
-            placeholder="00.000.000/0000-00"
+            onChange={(event) => onChange(formatCnpjInput(event.target.value))}
+            placeholder="00.000.000/0000-00 ou 12.ABC.345/01DE-35"
             value={cnpj}
           />
         </div>

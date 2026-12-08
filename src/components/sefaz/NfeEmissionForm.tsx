@@ -14,6 +14,12 @@ import {
 import type { AccountingClient, DigitalCertificate } from '../../types/accounting'
 import type { NfeReadinessResult } from '../../types/nfe'
 import type { NfeEmissionPayload, NfeEmissionResult } from '../../types/nfeEmission'
+import {
+  detectTaxIdentifierType,
+  isNumericCnpj,
+  isValidCnpj,
+  isValidCpf,
+} from '../../utils/fiscalIdentifiers'
 
 type NfeEmissionFormProps = {
   certificate: DigitalCertificate | null
@@ -398,7 +404,24 @@ export function NfeEmissionForm({
     if (!onlyDigits(form.serie)) errors.push('Informe a serie da NF-e.')
     if (!onlyDigits(form.numero)) errors.push('Informe o numero da NF-e.')
     if (!destinatario.nome.trim()) errors.push('Informe o destinatario.')
-    if (![11, 14].includes(onlyDigits(destinatario.documento).length)) errors.push('CPF/CNPJ do destinatario invalido.')
+    const recipientType = detectTaxIdentifierType(destinatario.documento)
+    if (recipientType === 'unknown'
+      || recipientType === 'cpf' && !isValidCpf(destinatario.documento)
+      || recipientType === 'cnpj' && !isValidCnpj(destinatario.documento)) {
+      errors.push('CPF/CNPJ do destinatario invalido.')
+    } else if (recipientType === 'cnpj' && !isNumericCnpj(destinatario.documento)) {
+      errors.push('CNPJ alfanumerico do destinatario ainda nao e aceito pelo schema NF-e local.')
+    }
+    if (transporte.transportadoraDocumento.trim()) {
+      const carrierType = detectTaxIdentifierType(transporte.transportadoraDocumento)
+      if (carrierType === 'unknown'
+        || carrierType === 'cpf' && !isValidCpf(transporte.transportadoraDocumento)
+        || carrierType === 'cnpj' && !isValidCnpj(transporte.transportadoraDocumento)) {
+        errors.push('CPF/CNPJ da transportadora invalido.')
+      } else if (carrierType === 'cnpj' && !isNumericCnpj(transporte.transportadoraDocumento)) {
+        errors.push('CNPJ alfanumerico da transportadora ainda nao e aceito pelo schema NF-e local.')
+      }
+    }
     if (hasIssWarning) errors.push('Servico ISS deve ser emitido por NFS-e, nao NF-e modelo 55.')
     items.forEach((item, index) => {
       if (!item.descricao.trim()) errors.push(`Item ${index + 1}: informe a descricao.`)

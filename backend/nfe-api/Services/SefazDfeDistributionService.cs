@@ -443,13 +443,11 @@ public sealed class SefazDfeDistributionService(
             throw new InvalidOperationException(string.Join(" ", validation.Errors));
         }
 
-        var companyCnpj = NfeText.Digits(company.Cnpj);
-        var certificateCnpj = NfeText.Digits(certificate.TaxId);
-        if (companyCnpj.Length != 14)
-        {
-            throw new InvalidOperationException("O cliente precisa ter CNPJ valido para consultar DF-e.");
-        }
+        var companyCnpj = RunAfterDistributionCnpjGate(company.Cnpj, canonical => canonical);
 
+        var certificateCnpj = FiscalIdentifier.DetectType(certificate.TaxId) == FiscalIdentifierType.Cnpj
+            ? FiscalIdentifier.NormalizeCnpj(certificate.TaxId)
+            : "";
         if (certificateCnpj.Length == 14 && certificateCnpj != companyCnpj)
         {
             throw new InvalidOperationException("O CNPJ do certificado nao corresponde ao CNPJ do cliente selecionado.");
@@ -463,6 +461,19 @@ public sealed class SefazDfeDistributionService(
 
         return new DfeContext(company, certificate, companyCnpj, NormalizeEnvironment(certificate.Environment), uf, userId);
     }
+
+    public static string ValidateDistributionCnpj(string value)
+    {
+        if (!FiscalIdentifier.IsValidCnpj(value))
+            throw new InvalidOperationException("O cliente precisa ter CNPJ valido para consultar DF-e.");
+        var canonical = FiscalIdentifier.NormalizeCnpj(value);
+        if (!FiscalIdentifier.IsNumericCnpj(canonical))
+            throw new InvalidOperationException("CNPJ alfanumerico aceito no cadastro, mas o leiaute distDFeInt local ainda nao foi homologado para transmissao alfanumerica.");
+        return canonical;
+    }
+
+    public static T RunAfterDistributionCnpjGate<T>(string value, Func<string, T> operation) =>
+        operation(ValidateDistributionCnpj(value));
 
     private async Task SaveLogAsync(
         DfeContext context,
@@ -651,9 +662,9 @@ public sealed class SefazDfeDistributionService(
 
     private static string MaskCnpj(string cnpj)
     {
-        var digits = NfeText.Digits(cnpj);
-        return digits.Length == 14
-            ? $"**.***.***/{digits[8..12]}-**"
+        var canonical = FiscalIdentifier.NormalizeCnpj(cnpj);
+        return canonical.Length == 14
+            ? $"**.***.***/{canonical[8..12]}-**"
             : "***";
     }
 

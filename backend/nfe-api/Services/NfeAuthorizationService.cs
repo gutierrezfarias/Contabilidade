@@ -920,7 +920,7 @@ public sealed class NfeAuthorizationService(
                         new XAttribute("Id", eventId),
                         new XElement(NfeNs + "cOrgao", accessKey[..2]),
                         new XElement(NfeNs + "tpAmb", tpAmb),
-                        new XElement(NfeNs + "CNPJ", NfeText.Digits(context.Company.Cnpj)),
+                        new XElement(NfeNs + "CNPJ", NumericCnpjForLegacyNfe(context.Company.Cnpj)),
                         new XElement(NfeNs + "chNFe", accessKey),
                         new XElement(NfeNs + "dhEvento", now),
                         new XElement(NfeNs + "tpEvento", "110111"),
@@ -945,7 +945,7 @@ public sealed class NfeAuthorizationService(
         var series = int.Parse(NfeText.Digits(request.Serie)).ToString();
         var start = request.NumeroInicial.ToString();
         var end = request.NumeroFinal.ToString();
-        var id = $"ID{cUf}{year}{NfeText.Digits(context.Company.Cnpj)}55{series.PadLeft(3, '0')}{start.PadLeft(9, '0')}{end.PadLeft(9, '0')}";
+        var id = $"ID{cUf}{year}{NumericCnpjForLegacyNfe(context.Company.Cnpj)}55{series.PadLeft(3, '0')}{start.PadLeft(9, '0')}{end.PadLeft(9, '0')}";
 
         return new XDocument(
             new XDeclaration("1.0", "UTF-8", null),
@@ -959,7 +959,7 @@ public sealed class NfeAuthorizationService(
                     new XElement(NfeNs + "xServ", "INUTILIZAR"),
                     new XElement(NfeNs + "cUF", cUf),
                     new XElement(NfeNs + "ano", year),
-                    new XElement(NfeNs + "CNPJ", NfeText.Digits(context.Company.Cnpj)),
+                    new XElement(NfeNs + "CNPJ", NumericCnpjForLegacyNfe(context.Company.Cnpj)),
                     new XElement(NfeNs + "mod", "55"),
                     new XElement(NfeNs + "serie", series),
                     new XElement(NfeNs + "nNFIni", start),
@@ -978,6 +978,19 @@ public sealed class NfeAuthorizationService(
 
         return element.Attribute("Id")?.Value
             ?? throw new InvalidOperationException("Id da inutilizacao nao encontrado.");
+    }
+
+    private static string NumericCnpjForLegacyNfe(string value)
+    {
+        if (!FiscalIdentifier.IsValidCnpj(value))
+        {
+            throw new InvalidOperationException("CNPJ da empresa invalido.");
+        }
+        if (!FiscalIdentifier.IsNumericCnpj(value))
+        {
+            throw new InvalidOperationException("CNPJ alfanumerico aceito no cadastro, mas o schema NF-e local ainda exige CNPJ e chave de acesso numericos.");
+        }
+        return FiscalIdentifier.NormalizeCnpj(value);
     }
 
     private static string UfCode(string uf) => uf.ToUpperInvariant() switch

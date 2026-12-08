@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import * as pdfjs from 'pdfjs-dist'
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.mjs?url'
+import { findCnpjsInText } from '../utils/cnpjExtraction'
 
 export type ImportedClientDocument = {
   bairro: string
@@ -44,8 +45,6 @@ type ApiDocumentImportResult = {
   textPreview?: string
 }
 
-const cnpjRegex = /\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g
-
 pdfjs.GlobalWorkerOptions.workerSrc = pdfjsWorker
 
 function httpErrorMessage(status: number, rawBody: string) {
@@ -60,36 +59,8 @@ function httpErrorMessage(status: number, rawBody: string) {
   return rawBody.trim() || 'Nao foi possivel importar este documento.'
 }
 
-function onlyDigits(value: string) {
-  return value.replace(/\D/g, '')
-}
-
-function validateCnpj(value: string) {
-  const cnpj = onlyDigits(value)
-  if (cnpj.length !== 14 || /^(\d)\1+$/.test(cnpj)) return false
-
-  const calculateDigit = (base: string, weights: number[]) => {
-    const sum = base
-      .split('')
-      .reduce((total, digit, index) => total + Number(digit) * weights[index], 0)
-    const rest = sum % 11
-    return rest < 2 ? 0 : 11 - rest
-  }
-
-  const firstDigit = calculateDigit(cnpj.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-  const secondDigit = calculateDigit(cnpj.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-
-  return firstDigit === Number(cnpj[12]) && secondDigit === Number(cnpj[13])
-}
-
-function findCnpjs(text: string) {
-  return Array.from(
-    new Set(
-      (text.match(cnpjRegex) ?? [])
-        .map(onlyDigits)
-        .filter(validateCnpj),
-    ),
-  )
+export function findCnpjs(text: string) {
+  return findCnpjsInText(text)
 }
 
 function readFileAsDataUrl(file: File) {

@@ -322,9 +322,13 @@ public sealed class FiscalRuleEngineService(
             yield return Block("FISCAL_PROFILE_NOT_APPROVED", "Perfil fiscal precisa estar Aprovado.", "", "approval_status", profile.Id, "Aprove formalmente o perfil fiscal.");
         }
 
-        if (NfeText.Digits(company.Cnpj).Length != 14)
+        if (!FiscalIdentifier.IsValidCnpj(company.Cnpj))
         {
             yield return Block("COMPANY_CNPJ_INVALID", "CNPJ da empresa emissora invalido.", "", "cnpj", profile.Id, "Corrija o CNPJ do cliente/empresa.");
+        }
+        else if (!FiscalIdentifier.IsNumericCnpj(company.Cnpj))
+        {
+            yield return Block("COMPANY_CNPJ_NFE_SCHEMA_UNSUPPORTED", "CNPJ alfanumerico aceito no cadastro, mas o schema NF-e local ainda exige CNPJ e chave de acesso numericos.", "", "cnpj", profile.Id, "Homologue o pacote oficial de schemas NF-e compativel antes de emitir.");
         }
 
         if (string.IsNullOrWhiteSpace(profile.Crt))
@@ -537,7 +541,7 @@ public sealed class FiscalRuleEngineService(
             return true;
         }
 
-        var value = NfeText.Digits(request.Destinatario.Documento).Length == 11
+        var value = FiscalIdentifier.DetectType(request.Destinatario.Documento) == FiscalIdentifierType.Cpf
             || request.Destinatario.IndicadorIe == "9";
         return rule.FinalConsumer == value;
     }

@@ -488,17 +488,17 @@ public sealed class SupabaseAccountingRepository(IHttpClientFactory httpClientFa
         string cnpj,
         CancellationToken cancellationToken)
     {
-        var digits = NfeText.Digits(cnpj);
-        if (digits.Length != 14)
+        if (!FiscalIdentifier.IsValidCnpj(cnpj))
         {
             return "";
         }
+        var canonical = FiscalIdentifier.NormalizeCnpj(cnpj);
 
         var rows = await GetArrayAsync(
             $"clients?select=id,cnpj&organization_id=eq.{Escape(organizationId)}",
             cancellationToken);
 
-        var match = rows.FirstOrDefault(row => NfeText.Digits(Get(row, "cnpj")) == digits);
+        var match = rows.FirstOrDefault(row => FiscalIdentifier.EqualsCanonical(Get(row, "cnpj"), canonical));
         return match.ValueKind == JsonValueKind.Undefined ? "" : Get(match, "id");
     }
 

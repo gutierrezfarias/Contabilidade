@@ -14,7 +14,8 @@ import { createAccountingClient, listAccountingClients } from '../../services/ac
 import { consultPublicCnpj } from '../../services/cnpjService'
 import { resolveOrganizationId } from '../../services/platformService'
 import type { ClientCompanySize, ClientTaxRegime } from '../../types/accounting'
-import { formatCnpj, onlyDigits } from '../../utils/formatters'
+import { formatCnpjInput } from '../../utils/formatters'
+import { isNumericCnpj, isValidCnpj, normalizeCnpj, taxIdentifiersEqual } from '../../utils/fiscalIdentifiers'
 import { countJsonFields } from '../../utils/jsonUtils'
 
 function getRecord(value: unknown) {
@@ -27,7 +28,7 @@ function getText(value: unknown) {
 
 function cnpjFromData(data: Record<string, unknown>) {
   const estabelecimento = getRecord(data.estabelecimento)
-  return onlyDigits(
+  return normalizeCnpj(
     `${getText(data.cnpj_raiz)}${getText(estabelecimento.cnpj_ordem)}${getText(estabelecimento.cnpj_digito_verificador)}`,
   )
 }
@@ -118,10 +119,21 @@ export function CnpjConsultation() {
   }, [searchParams])
 
   async function handleSearch() {
-    const digits = onlyDigits(cnpj)
+    let canonical: string
+    try {
+      canonical = normalizeCnpj(cnpj)
+    } catch (normalizationError) {
+      setError(normalizationError instanceof Error ? normalizationError.message : 'CNPJ invalido.')
+      return
+    }
 
-    if (digits.length !== 14) {
-      setError('CNPJ invalido. Informe 14 digitos.')
+    if (!isValidCnpj(canonical)) {
+      setError('CNPJ invalido. Informe 12 caracteres alfanumericos e 2 digitos verificadores validos.')
+      return
+    }
+
+    if (!isNumericCnpj(canonical)) {
+      setError('O provedor CNPJ.ws ainda nao foi homologado para consultar CNPJ alfanumerico.')
       return
     }
 
@@ -130,7 +142,7 @@ export function CnpjConsultation() {
     setFeedback('')
 
     try {
-      setData(await consultPublicCnpj(digits))
+      setData(await consultPublicCnpj(canonical))
     } catch (searchError) {
       setData(null)
       setError(searchError instanceof Error ? searchError.message : 'Erro inesperado na consulta.')
@@ -157,7 +169,7 @@ export function CnpjConsultation() {
     }
 
     const client = buildClientFromCnpjData(data)
-    if (!client.companyName || onlyDigits(client.cnpj).length !== 14) {
+    if (!client.companyName || !isValidCnpj(client.cnpj)) {
       setError('A consulta nao retornou dados suficientes para cadastrar a empresa.')
       return
     }
@@ -168,7 +180,7 @@ export function CnpjConsultation() {
 
     try {
       const existingClients = await listAccountingClients(organizationId)
-      const alreadyExists = existingClients.some((item) => onlyDigits(item.cnpj) === onlyDigits(client.cnpj))
+      const alreadyExists = existingClients.some((item) => taxIdentifiersEqual(item.cnpj, client.cnpj))
 
       if (alreadyExists) {
         setFeedback('Esta empresa ja esta cadastrada no sistema.')
@@ -196,7 +208,7 @@ export function CnpjConsultation() {
 
       <div className="space-y-6">
         <CnpjForm
-          cnpj={formatCnpj(cnpj)}
+          cnpj={formatCnpjInput(cnpj)}
           isLoading={isLoading}
           onChange={setCnpj}
           onClear={clearSearch}

@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { supabase } from './supabase.ts'
 import type { FiscalDocumentDirection, NfeDocument } from '../types/accounting'
 import {
   createEmptyPaginatedResult,
@@ -6,7 +6,8 @@ import {
   getPaginationRange,
   type PaginatedResult,
   type SortDirection,
-} from '../types/pagination'
+} from '../types/pagination.ts'
+import { cnpjReadVariants } from '../utils/cnpjExtraction.ts'
 
 type NfeInput = Omit<
   NfeDocument,
@@ -112,10 +113,6 @@ function fail(error: { message: string } | null, fallback: string) {
   )
 }
 
-function onlyDigits(value: string | undefined) {
-  return String(value ?? '').replace(/\D/g, '')
-}
-
 function sanitizePostgrestSearch(value: string) {
   return value.trim().replace(/[,%]/g, ' ')
 }
@@ -147,7 +144,7 @@ function resolveDfeSortColumn(sortBy?: string) {
   return dfeSortableColumns.has(resolved) ? resolved : 'issue_date'
 }
 
-function applyDfeSearch<T extends {
+export function applyDfeSearch<T extends {
   ilike: (column: string, pattern: string) => T
   or: (filters: string) => T
 }>(
@@ -159,12 +156,13 @@ function applyDfeSearch<T extends {
   if (!trimmedSearch) return query
 
   const like = buildIlike(trimmedSearch)
-  const digits = onlyDigits(trimmedSearch)
-  const digitLike = digits ? `%${digits}%` : like
+  const documentPatterns = cnpjReadVariants(trimmedSearch).map((value) => `%${value}%`)
+  const documentFilters = (column: string) =>
+    (documentPatterns.length ? documentPatterns : [like]).map((pattern) => `${column}.ilike.${pattern}`)
 
   if (searchField === 'accessKey') return query.ilike('access_key', like)
   if (searchField === 'company') return query.or(`issuer_name.ilike.${like},recipient_name.ilike.${like}`)
-  if (searchField === 'document') return query.or(`issuer_cnpj.ilike.${digitLike},recipient_cnpj.ilike.${digitLike}`)
+  if (searchField === 'document') return query.or([...documentFilters('issuer_cnpj'), ...documentFilters('recipient_cnpj')].join(','))
   if (searchField === 'number') return query.or(`access_key.ilike.${like},nsu.ilike.${like}`)
 
   return query.or(
@@ -173,10 +171,24 @@ function applyDfeSearch<T extends {
       `nsu.ilike.${like}`,
       `issuer_name.ilike.${like}`,
       `recipient_name.ilike.${like}`,
-      `issuer_cnpj.ilike.${digitLike}`,
-      `recipient_cnpj.ilike.${digitLike}`,
+      ...documentFilters('issuer_cnpj'),
+      ...documentFilters('recipient_cnpj'),
     ].join(','),
   )
+}
+
+type DfeTenantScopeQuery = { eq: (column: string, value: string | boolean) => DfeTenantScopeQuery }
+
+export function applyDfeTenantScope<T extends object>(
+  query: T,
+  organizationId: string,
+  clientId?: string,
+) {
+  let scoped = (query as unknown as DfeTenantScopeQuery)
+    .eq('organization_id', organizationId)
+    .eq('active', true)
+  if (clientId) scoped = scoped.eq('client_id', clientId)
+  return scoped as unknown as T
 }
 
 function mapDfe(row: Record<string, unknown>): NfeDocument {
@@ -252,15 +264,9 @@ export async function listNfeDocuments(
   const sortColumn = resolveDfeSortColumn(filters.sortBy)
   const sortDirection = filters.sortDirection === 'asc' ? 'asc' : 'desc'
 
-  let query = supabase
+  let query = applyDfeTenantScope(supabase
     .from('nfe_dfe_documents')
-    .select('*', { count: 'exact' })
-    .eq('organization_id', organizationId)
-    .eq('active', true)
-
-  if (clientId) {
-    query = query.eq('client_id', clientId)
-  }
+    .select('*', { count: 'exact' }), organizationId, clientId)
 
   if (filters.direction) {
     query = query.eq('direction', filters.direction)
@@ -342,9 +348,9 @@ export async function getLatestSefazSyncState(input: {
     query = query.eq('environment', input.environment)
   }
 
-  const cnpj = onlyDigits(input.cnpj)
-  if (cnpj) {
-    query = query.eq('cnpj', cnpj)
+  const cnpjVariants = cnpjReadVariants(input.cnpj)
+  if (cnpjVariants.length) {
+    query = query.in('cnpj', cnpjVariants)
   }
 
   const { data, error } = await query.order('updated_at', { ascending: false }).limit(1).maybeSingle()

@@ -6,6 +6,7 @@ import type {
   NfeValidationEntity,
   NfeValidationIssue,
 } from '../types/nfe'
+import { isNumericCnpj, isValidCnpj, taxIdentifiersEqual } from '../utils/fiscalIdentifiers'
 
 function onlyDigits(value: string | undefined) {
   return String(value ?? '').replace(/\D/g, '')
@@ -106,8 +107,15 @@ function addCommonCompanyChecks(input: NfeReadinessInput, errors: NfeValidationI
     return
   }
 
-  if (onlyDigits(company.cnpj).length !== 14) {
+  if (!isValidCnpj(company.cnpj)) {
     errors.push(issue('empresa', 'cnpj', 'Informe um CNPJ valido para a empresa selecionada.'))
+  } else if (!isNumericCnpj(company.cnpj)) {
+    errors.push(issue(
+      'empresa',
+      'cnpj',
+      'CNPJ alfanumerico aceito no cadastro, mas o schema NF-e local ainda exige CNPJ e chave de acesso numericos.',
+      'Atualize e homologue o pacote oficial de schemas NF-e antes de transmitir.',
+    ))
   }
 
   if (!company.state) {
@@ -151,9 +159,9 @@ function addCommonCertificateChecks(input: NfeReadinessInput, errors: NfeValidat
     errors.push(issue('certificado', 'valid_until', 'Certificado vencido.'))
   }
 
-  const companyCnpj = onlyDigits(input.empresa?.cnpj)
-  const certificateCnpj = onlyDigits(certificate.taxId)
-  if (companyCnpj && certificateCnpj && companyCnpj !== certificateCnpj) {
+  const companyCnpj = input.empresa?.cnpj ?? ''
+  const certificateCnpj = certificate.taxId
+  if (companyCnpj && certificateCnpj && !taxIdentifiersEqual(companyCnpj, certificateCnpj)) {
     warnings.push(
       warning(
         'certificado',

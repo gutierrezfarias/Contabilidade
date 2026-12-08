@@ -1,6 +1,8 @@
-import { supabase } from './supabase'
+import { supabase } from './supabase.ts'
 import type { AdminClient, AdminClientApp, AdminClientAppStatus } from '../types/adminClients'
-import { purchasableApplications } from './appCatalog'
+import { purchasableApplications } from './appCatalog.ts'
+import { prepareAdminClientForSave } from '../utils/adminClientCnpj.ts'
+export { prepareAdminClientForSave } from '../utils/adminClientCnpj.ts'
 
 type OrganizationRow = {
   id: string
@@ -178,7 +180,10 @@ export async function listAdminClients(): Promise<AdminClient[]> {
   })
 }
 
-export async function saveAdminClient(client: AdminClient) {
+export async function saveAdminClient(input: AdminClient) {
+  // Esta fronteira valida novamente para impedir persistencia invalida mesmo
+  // quando um caller nao aplicar a validacao do formulario.
+  const client = prepareAdminClientForSave(input)
   const { error: organizationError } = await supabase
     .from('organizations')
     .update({

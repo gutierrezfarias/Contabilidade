@@ -39,6 +39,29 @@ public sealed class NfeXmlBuilderServiceTests
         Assert.True(result.AccessKey.Length == 44);
     }
 
+    [Fact]
+    public void Validate_blocks_alphanumeric_carrier_before_xml_is_built()
+    {
+        var builder = CreateBuilder();
+        var note = Note() with { Transporte = new NfeTransport { TransportadoraNome = "Transportes", TransportadoraDocumento = "12.ABC.345/01DE-35" } };
+        var errors = builder.ValidateForEmission(Company(), Certificate(), note);
+        Assert.Contains(errors, item => item.Contains("transportadora", StringComparison.OrdinalIgnoreCase) && item.Contains("alfanumerico", StringComparison.OrdinalIgnoreCase));
+        Assert.Throws<InvalidOperationException>(() => builder.Build(Company(), Certificate(), note));
+    }
+
+    [Theory]
+    [InlineData("529.982.247-25", "<CPF>52998224725</CPF>")]
+    [InlineData("48.013.461/0001-25", "<CNPJ>48013461000125</CNPJ>")]
+    public void Build_accepts_valid_numeric_carrier_documents(string document, string expectedXml)
+    {
+        var builder = CreateBuilder();
+        var note = Note() with { Transporte = new NfeTransport { TransportadoraNome = "Transportes", TransportadoraDocumento = document } };
+        var result = builder.Build(Company(), Certificate(), note);
+        Assert.Contains(expectedXml, result.Xml);
+        Assert.Equal(44, result.AccessKey.Length);
+        Assert.Matches("^[0-9]{44}$", result.AccessKey);
+    }
+
     private static NfeXmlBuilderService CreateBuilder()
     {
         var configuration = new ConfigurationBuilder()
@@ -58,7 +81,7 @@ public sealed class NfeXmlBuilderServiceTests
         Cep = "58000000",
         City = "Joao Pessoa",
         CityIbgeCode = "2507507",
-        Cnpj = "12345678000190",
+        Cnpj = "48013461000125",
         CompanyName = "Empresa Teste LTDA",
         Neighborhood = "Centro",
         OrganizationId = Guid.NewGuid().ToString(),

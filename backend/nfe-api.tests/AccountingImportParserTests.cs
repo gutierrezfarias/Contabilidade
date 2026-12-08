@@ -5,6 +5,24 @@ namespace ContHub.NfeApi.Tests;
 
 public sealed class AccountingImportParserTests
 {
+    [Theory]
+    [InlineData("12.ABC.345/01DE-35", "12ABC34501DE35", true)]
+    [InlineData("48.013.461/0001-25", "48013461000125", true)]
+    [InlineData("12.ABC.345/01DE-34", "", false)]
+    public void Preview_classifies_cnpj_without_removing_letters(string input, string canonical, bool valid)
+    {
+        var request = new ContHub.NfeApi.Models.AccountingImportPreviewRequest
+        {
+            OrganizationId = "org-1", FileName = "impostos.csv", FileFormat = "csv", RecordType = "tax",
+            Content = $"cnpj,competencia,tipo_imposto,valor\n{input},05/2026,DAS,10.00"
+        };
+
+        var preview = AccountingImportParser.Preview(request);
+
+        Assert.Equal(valid, preview.Ok);
+        if (valid) Assert.Equal(canonical, preview.Rows[0].Mapped["cnpj"]);
+    }
+
     [Fact]
     public void Preview_accepts_valid_tax_csv()
     {
@@ -16,7 +34,7 @@ public sealed class AccountingImportParserTests
             RecordType = "tax",
             Content = """
                 cnpj,competencia,tipo_imposto,valor,vencimento,status
-                12.345.678/0001-90,05/2026,DAS,129.90,20/06/2026,Pendente
+                48.013.461/0001-25,05/2026,DAS,129.90,20/06/2026,Pendente
                 """
         };
 
@@ -40,7 +58,7 @@ public sealed class AccountingImportParserTests
             RecordType = "tax",
             Content = """
                 cnpj,competencia,tipo_imposto,valor
-                12.345.678/0001-90,05/2026,=cmd|calc!A0,10
+                48.013.461/0001-25,05/2026,=cmd|calc!A0,10
                 """
         };
 

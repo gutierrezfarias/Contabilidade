@@ -1,6 +1,7 @@
 import type { AccountingClient } from '../types/accounting'
 import type { FiscalCompanyProfileInput, FiscalProduct, FiscalRule, NcmSyncStatus } from '../types/fiscal'
 import { onlyDigits } from '../utils/formatters'
+import { isValidCnpj } from '../utils/fiscalIdentifiers'
 
 export type FiscalReadinessStatus = 'Concluido' | 'Parcial' | 'Pendente' | 'Bloqueado' | 'Atencao' | 'Erro'
 export type FiscalReadinessTarget = 'perfil' | 'ncm' | 'produtos' | 'regras' | 'simulador'
@@ -93,7 +94,7 @@ export function calculateFiscalReadiness(input: {
   const { client, ncmSyncStatus, products, profile, rules } = input
   const registrationMissing = [
     !hasValue(client?.companyName) && 'Razao social',
-    onlyDigits(client?.cnpj ?? profile.cnpj).length !== 14 && 'CNPJ valido',
+    !isValidCnpj(client?.cnpj ?? profile.cnpj) && 'CNPJ valido',
     !hasValue(client?.address) && 'Endereco',
     !hasValue(client?.cep) && 'CEP',
     !hasValue(client?.city ?? profile.city) && 'Cidade',

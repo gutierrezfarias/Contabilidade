@@ -33,6 +33,7 @@ import {
   type SefazQueryType,
   type SefazSyncState,
 } from '../../../services/sefazDocumentService'
+import { taxIdentifiersEqual } from '../../../utils/fiscalIdentifiers'
 import { validateSefazReadiness } from '../../../services/nfeValidationService'
 import type {
   AccountingClient,
@@ -136,7 +137,7 @@ function isFullXmlDocument(document: NfeDocument) {
 
 function inferDirectionFromAccessKey(accessKey: string, client?: AccountingClient | null): FiscalDocumentDirection {
   const emitterCnpj = accessKey.slice(6, 20)
-  return emitterCnpj && emitterCnpj === onlyDigits(client?.cnpj ?? '') ? 'emitida' : 'citada'
+  return emitterCnpj && taxIdentifiersEqual(emitterCnpj, client?.cnpj ?? '') ? 'emitida' : 'citada'
 }
 
 function downloadTextFile(fileName: string, content: string) {

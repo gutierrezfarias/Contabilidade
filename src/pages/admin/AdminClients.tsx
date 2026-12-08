@@ -15,7 +15,8 @@ import type {
   AdminClientAppStatus,
   AdminClientFilters,
 } from '../../types/adminClients'
-import { formatCnpj, formatPhone, formatPostalCode, isValidEmail } from '../../utils/formatters'
+import { formatCnpjInput, formatPhone, formatPostalCode, isValidEmail } from '../../utils/formatters'
+import { isValidCnpj, normalizeCnpj } from '../../utils/fiscalIdentifiers'
 
 const emptyFilters: AdminClientFilters = {
   app: 'todos',
@@ -144,8 +145,22 @@ export function AdminClients() {
       return
     }
 
+    let canonicalCnpj = ''
+    if (editingClient.cnpj.trim()) {
+      try {
+        canonicalCnpj = normalizeCnpj(editingClient.cnpj)
+      } catch {
+        setError('Informe um CNPJ valido, usando apenas letras, numeros e pontuacao de apresentacao.')
+        return
+      }
+      if (!isValidCnpj(canonicalCnpj)) {
+        setError('Informe um CNPJ completo e com digitos verificadores validos.')
+        return
+      }
+    }
+
     try {
-      await saveAdminClient(editingClient)
+      await saveAdminClient({ ...editingClient, cnpj: canonicalCnpj })
       await reloadClients()
       setFeedback('Cliente atualizado com sucesso.')
       setEditingClient(null)
@@ -160,7 +175,7 @@ export function AdminClients() {
       field === 'cep' && typeof value === 'string'
         ? formatPostalCode('BR', value)
         : field === 'cnpj' && typeof value === 'string'
-        ? formatCnpj(value)
+        ? formatCnpjInput(value)
         : field === 'phone' && typeof value === 'string'
         ? formatPhone('BR', value)
         : value

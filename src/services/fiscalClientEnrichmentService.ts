@@ -2,7 +2,8 @@ import { consultPublicCnpj } from './cnpjService'
 import { resolveMunicipalityByCityUf } from './municipalityService'
 import type { AccountingClient, ClientCompanySize, ClientTaxRegime } from '../types/accounting'
 import type { FiscalCompanyProfileInput } from '../types/fiscal'
-import { formatCnpj, formatMunicipalRegistration, formatPhone, formatStateRegistration, onlyDigits } from '../utils/formatters'
+import { formatCnpj, formatMunicipalRegistration, formatPhone, formatStateRegistration } from '../utils/formatters'
+import { isNumericCnpj, normalizeCnpj } from '../utils/fiscalIdentifiers'
 
 export type FiscalEnrichmentField = keyof Pick<
   FiscalCompanyProfileInput,
@@ -45,7 +46,7 @@ function getText(value: unknown) {
 
 function cnpjFromData(data: Record<string, unknown>) {
   const establishment = getRecord(data.estabelecimento)
-  return onlyDigits(
+  return normalizeCnpj(
     `${getText(data.cnpj_raiz)}${getText(establishment.cnpj_ordem)}${getText(establishment.cnpj_digito_verificador)}`,
   )
 }
@@ -111,6 +112,14 @@ function stringifyValue(value: unknown) {
   return value === null || value === undefined ? '' : String(value)
 }
 
+function safeNormalizeCnpj(value: string) {
+  try {
+    return normalizeCnpj(value)
+  } catch {
+    return ''
+  }
+}
+
 function addSuggestion(
   suggestions: FiscalEnrichmentSuggestion[],
   field: FiscalEnrichmentField,
@@ -159,9 +168,9 @@ export async function consultFiscalClientEnrichment(
   addSuggestion(suggestions, 'taxRegime', 'Regime tributario', profile.taxRegime, client.taxRegime, 'client_registration', 'Regime tributario salvo no cadastro.', profile)
 
   let rawData: Record<string, unknown> | null = null
-  const clientCnpj = onlyDigits(client.cnpj || profile.cnpj)
+  const clientCnpj = safeNormalizeCnpj(client.cnpj || profile.cnpj)
 
-  if (clientCnpj.length === 14) {
+  if (isNumericCnpj(clientCnpj)) {
     rawData = await consultPublicCnpj(clientCnpj)
     const providerData = buildProviderData(rawData)
 

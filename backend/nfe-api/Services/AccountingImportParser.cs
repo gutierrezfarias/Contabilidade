@@ -169,9 +169,13 @@ public static class AccountingImportParser
             }
         }
 
-        if (mapped.TryGetValue("cnpj", out var cnpj) && NfeText.Digits(cnpj).Length != 14)
+        if (mapped.TryGetValue("cnpj", out var cnpj) && !FiscalIdentifier.IsValidCnpj(cnpj))
         {
-            errors.Add(Error(rowNumber, "cnpj", cnpj, "CNPJ invalido.", "Informe CNPJ com 14 digitos."));
+            errors.Add(Error(rowNumber, "cnpj", cnpj, "CNPJ invalido.", "Informe 12 caracteres alfanumericos e 2 digitos verificadores validos."));
+        }
+        else if (mapped.TryGetValue("cnpj", out cnpj))
+        {
+            mapped["cnpj"] = FiscalIdentifier.NormalizeCnpj(cnpj);
         }
 
         if (mapped.TryGetValue("competence", out var competence) && !TryParseDate(competence, out _))

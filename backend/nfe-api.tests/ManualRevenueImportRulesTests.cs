@@ -73,4 +73,22 @@ public sealed class ManualRevenueImportRulesTests
         Assert.Equal("manual_free", settings.AccessMode);
         Assert.Equal("cont_hub_managed", settings.BillingMode);
     }
+
+    [Fact]
+    public void Logical_keys_preserve_letters_and_do_not_collide()
+    {
+        var first = ManualRevenueImportRules.BuildLogicalKey("org", null, "manual", "darf", "07/2026", null, null, "", "12ABC34501DE35");
+        var second = ManualRevenueImportRules.BuildLogicalKey("org", null, "manual", "darf", "07/2026", null, null, "", "12ABD34501DE35");
+        Assert.NotEqual(first, second);
+    }
+
+    [Fact]
+    public void Cpf_and_unknown_remain_distinct_from_client_cnpj_identity()
+    {
+        Assert.Equal(FiscalIdentifierType.Cpf, FiscalIdentifier.Identify("529.982.247-25").IdentifierType);
+        Assert.Equal(FiscalIdentifierType.Unknown, FiscalIdentifier.Identify("identidade externa A1").IdentifierType);
+        Assert.NotEqual(
+            ManualRevenueImportRules.BuildLogicalKey("org", null, "manual", "darf", "07/2026", null, null, "", "529.982.247-25"),
+            ManualRevenueImportRules.BuildLogicalKey("org", null, "manual", "darf", "07/2026", null, null, "", "12ABC34501DE35"));
+    }
 }

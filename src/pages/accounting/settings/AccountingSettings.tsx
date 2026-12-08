@@ -32,11 +32,13 @@ import type {
 } from '../../../types/accountingSettings'
 import {
   formatCnpj,
+  formatCnpjInput,
   formatMunicipalRegistration,
   formatPhone,
   formatPostalCode,
   formatStateRegistration,
 } from '../../../utils/formatters'
+import { isValidCnpj } from '../../../utils/fiscalIdentifiers'
 
 type SettingsTab = 'empresa' | 'funcionarios' | 'pagamento' | 'google' | 'pagina-inicial'
 
@@ -104,7 +106,7 @@ export function AccountingSettings() {
       field === 'cep'
         ? formatPostalCode('BR', value)
         : field === 'cnpj'
-        ? formatCnpj(value)
+        ? formatCnpjInput(value)
         : field === 'phone' || field === 'whatsapp'
         ? formatPhone('BR', value)
         : field === 'state'
@@ -255,7 +257,7 @@ export function AccountingSettings() {
   }
 
   function applyCnpjDocumentExtraction(text: string) {
-    const cnpjMatch = text.match(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/)
+    const cnpjMatch = text.match(/\b[A-Z0-9]{2}\.?[A-Z0-9]{3}\.?[A-Z0-9]{3}\/?[A-Z0-9]{4}-?\d{2}\b/i)
     const companyName = extractValue(text, ['NOME EMPRESARIAL'])
     const cep = extractValue(text, ['CEP'])
     const address = extractValue(text, ['LOGRADOURO'])
@@ -266,7 +268,7 @@ export function AccountingSettings() {
 
     setSettings((current) => ({
       ...current,
-      cnpj: cnpjMatch ? formatCnpj(cnpjMatch[0]) : current.cnpj,
+      cnpj: cnpjMatch && isValidCnpj(cnpjMatch[0]) ? formatCnpj(cnpjMatch[0]) : current.cnpj,
       companyName: companyName || current.companyName,
       cep: cep ? formatPostalCode('BR', cep) : current.cep,
       address: address || current.address,

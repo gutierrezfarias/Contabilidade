@@ -192,7 +192,11 @@ public sealed class ManualRevenueImportService(SupabaseSerproRepository reposito
         var hash = error.Length == 0 ? Hash(file.Content) : "";
         var text = error.Length == 0 ? ExtractText(file) : "";
         var facts = ExtractFacts(text, file.FileName);
-        var match = MatchClient(facts.TaxId, clients);
+        var match = ManualRevenueClientMatcher.Match(
+            organizationId,
+            facts.TaxId,
+            clients.Select(client => new ManualRevenueClientCandidate(
+                Get(client, "organization_id"), Get(client, "id"), Get(client, "company_name"), Get(client, "cnpj"))));
         var externalId = ManualRevenueImportRules.BuildExternalId(
             "manual_ecac",
             facts.DocumentType,
@@ -391,14 +395,14 @@ public sealed class ManualRevenueImportService(SupabaseSerproRepository reposito
     private static ExtractedFacts ExtractFacts(string text, string fileName)
     {
         var search = $"{fileName} {text}";
-        var taxId = FirstMatch(search, @"\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}");
+        var taxId = FirstMatch(search, @"\b[A-Z0-9]{2}\.?[A-Z0-9]{3}\.?[A-Z0-9]{3}/?[A-Z0-9]{4}-?\d{2}\b");
         if (string.IsNullOrWhiteSpace(taxId))
         {
             taxId = FirstMatch(search, @"\d{3}\.?\d{3}\.?\d{3}-?\d{2}");
         }
 
         return new ExtractedFacts(
-            NormalizeDigits(taxId),
+            taxId,
             GuessCompanyName(search),
             GuessDocumentType(search),
             GuessService(search),
@@ -478,28 +482,6 @@ public sealed class ManualRevenueImportService(SupabaseSerproRepository reposito
         }
 
         return null;
-    }
-
-    private static ClientMatch MatchClient(string taxId, List<JsonElement> clients)
-    {
-        var digits = NormalizeDigits(taxId);
-        if (string.IsNullOrWhiteSpace(digits))
-        {
-            return new ClientMatch(null, "", "client_not_found");
-        }
-
-        var matches = clients
-            .Where(client => NormalizeDigits(Get(client, "cnpj")) == digits)
-            .ToList();
-
-        if (matches.Count == 1)
-        {
-            return new ClientMatch(Get(matches[0], "id"), Get(matches[0], "company_name"), "auto_linked");
-        }
-
-        return matches.Count > 1
-            ? new ClientMatch(null, "", "multiple_matches")
-            : new ClientMatch(null, "", "client_not_found");
     }
 
     private static string ActionRequired(string error, bool duplicate, string matchStatus)
@@ -598,11 +580,6 @@ public sealed class ManualRevenueImportService(SupabaseSerproRepository reposito
         }
     }
 
-    private static string NormalizeDigits(string value)
-    {
-        return new string((value ?? "").Where(char.IsDigit).ToArray());
-    }
-
     private static string Get(JsonElement row, string name)
     {
         return row.ValueKind != JsonValueKind.Undefined
@@ -630,5 +607,4 @@ public sealed class ManualRevenueImportService(SupabaseSerproRepository reposito
         string DocumentStatus,
         string? CertificateValidUntil);
 
-    private sealed record ClientMatch(string? ClientId, string ClientName, string MatchStatus);
 }

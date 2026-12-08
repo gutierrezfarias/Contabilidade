@@ -94,6 +94,27 @@ public sealed class SerproDomainRulesTests
         Assert.Equal("local_agent", result.CredentialOwner);
     }
 
+    [Theory]
+    [InlineData("12.ABC.345/01DE-35", "12ABC34501DE35")]
+    [InlineData("48.013.461/0001-25", "48013461000125")]
+    public void Serpro_contract_boundary_preserves_canonical_cnpj(string input, string expected) =>
+        Assert.Equal(expected, SupabaseSerproRepository.NormalizeContractCnpj(input));
+
+    [Fact]
+    public void Serpro_contract_boundary_rejects_invalid_dv() =>
+        Assert.Throws<InvalidOperationException>(() =>
+            SupabaseSerproRepository.NormalizeContractCnpj("12.ABC.345/01DE-34"));
+
+    [Fact]
+    public void Local_configuration_does_not_confirm_external_provider_capability()
+    {
+        var settings = Settings("cont_hub_managed", managedEnabled: true);
+        var resolved = SerproDomainRules.ResolveMode(settings, Credential("cont_hub", true), Credential("contador", false));
+        Assert.True(resolved.CredentialsReady);
+        Assert.Equal("cont_hub", resolved.CredentialOwner);
+        // CredentialsReady descreve configuracao local; nao homologa suporte do endpoint a CNPJ alfanumerico.
+    }
+
     private static SerproOrganizationSettingsDto Settings(
         string mode,
         bool managedEnabled = false,

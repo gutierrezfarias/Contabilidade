@@ -2,6 +2,12 @@
 
 import { createClient } from '@supabase/supabase-js'
 import process from 'node:process'
+import {
+  formatCnpj,
+  isNumericCnpj,
+  isValidCnpj,
+  normalizeCnpj,
+} from '../../src/utils/fiscalIdentifiers.ts'
 
 type VercelRequest = {
   method?: string
@@ -21,7 +27,7 @@ type ImportPayload = {
   text?: string
 }
 
-type ImportedClient = {
+export type ImportedClient = {
   bairro: string
   cep: string
   cidade: string
@@ -65,9 +71,13 @@ type BrasilApiCompany = {
   uf?: string
 }
 
+export type BrasilApiCapability =
+  | { compatible: true; canonicalCnpj: string; reason: '' }
+  | { compatible: false; canonicalCnpj: string; reason: string }
+
 const supabaseUrl = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVICE_KEY
-const cnpjRegex = /\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g
+const cnpjRegex = /\b[A-Z0-9]{2}\.?[A-Z0-9]{3}\.?[A-Z0-9]{3}\/?[A-Z0-9]{4}-?\d{2}\b/gi
 
 function getHeader(req: VercelRequest, name: string) {
   const value = Object.entries(req.headers).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
@@ -86,29 +96,12 @@ function onlyDigits(value: string) {
   return value.replace(/\D/g, '')
 }
 
-function validateCnpj(value: string) {
-  const cnpj = onlyDigits(value)
-  if (cnpj.length !== 14 || /^(\d)\1+$/.test(cnpj)) return false
-
-  const calculateDigit = (base: string, weights: number[]) => {
-    const sum = base
-      .split('')
-      .reduce((total, digit, index) => total + Number(digit) * weights[index], 0)
-    const rest = sum % 11
-    return rest < 2 ? 0 : 11 - rest
+function tryNormalizeCnpj(value: string) {
+  try {
+    return normalizeCnpj(value)
+  } catch {
+    return ''
   }
-
-  const firstDigit = calculateDigit(cnpj.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-  const secondDigit = calculateDigit(cnpj.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
-
-  return firstDigit === Number(cnpj[12]) && secondDigit === Number(cnpj[13])
-}
-
-function formatCnpj(value: string) {
-  const digits = onlyDigits(value)
-  return digits.length === 14
-    ? digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
-    : value
 }
 
 function formatCep(value: string) {
@@ -140,8 +133,8 @@ function findCnpjs(text: string) {
   return Array.from(
     new Set(
       (text.match(cnpjRegex) ?? [])
-        .map(onlyDigits)
-        .filter(validateCnpj),
+        .map(tryNormalizeCnpj)
+        .filter(isValidCnpj),
     ),
   )
 }
@@ -223,9 +216,36 @@ function fromBrasilApi(company: BrasilApiCompany, fallback: ImportedClient): Imp
   }
 }
 
-async function consultCnpj(cnpj: string, fallback: ImportedClient) {
+export function assessBrasilApiCapability(value: string): BrasilApiCapability {
+  let canonicalCnpj: string
   try {
-    const response = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpj}`)
+    canonicalCnpj = normalizeCnpj(value)
+  } catch {
+    return { compatible: false, canonicalCnpj: '', reason: 'CNPJ possui caractere invalido.' }
+  }
+  if (!isValidCnpj(canonicalCnpj)) {
+    return { compatible: false, canonicalCnpj, reason: 'CNPJ invalido.' }
+  }
+  if (!isNumericCnpj(canonicalCnpj)) {
+    return {
+      compatible: false,
+      canonicalCnpj,
+      reason: 'BrasilAPI ainda nao foi homologada para CNPJ alfanumerico.',
+    }
+  }
+  return { compatible: true, canonicalCnpj, reason: '' }
+}
+
+export async function consultCnpj(
+  cnpj: string,
+  fallback: ImportedClient,
+  fetcher: typeof fetch = fetch,
+) {
+  const capability = assessBrasilApiCapability(cnpj)
+  if (!capability.compatible) return fallback
+
+  try {
+    const response = await fetcher(`https://brasilapi.com.br/api/cnpj/v1/${capability.canonicalCnpj}`)
     if (!response.ok) return fallback
     return fromBrasilApi((await response.json()) as BrasilApiCompany, fallback)
   } catch {
@@ -279,7 +299,7 @@ async function handleImport(req: VercelRequest, res: VercelResponse) {
 
   const text = payload.text ?? ''
   const cnpjs = Array.from(
-    new Set([...(payload.cnpjs ?? []).map(onlyDigits), ...findCnpjs(text)].filter(validateCnpj)),
+    new Set([...(payload.cnpjs ?? []).map(tryNormalizeCnpj), ...findCnpjs(text)].filter(isValidCnpj)),
   )
 
   if (!cnpjs.length) {
@@ -301,6 +321,9 @@ async function handleImport(req: VercelRequest, res: VercelResponse) {
     cnpjs: cnpjs.map(formatCnpj),
     data: options[0],
     options,
+    integrationWarning: cnpjs.some((cnpj) => !isNumericCnpj(cnpj))
+      ? 'CNPJ alfanumerico preservado. A consulta BrasilAPI foi ignorada porque o provedor ainda nao foi homologado para esse formato.'
+      : '',
     textPreview: text.slice(0, 800),
   })
 }

@@ -78,24 +78,7 @@ export function formatPhone(countryCode: string, value: string) {
   return value
 }
 
-export function formatCnpj(value: string) {
-  return value
-    .replace(/\D/g, '')
-    .slice(0, 14)
-    .replace(
-      /^(\d{0,2})(\d{0,3})(\d{0,3})(\d{0,4})(\d{0,2}).*/,
-      (_, first: string, second: string, third: string, fourth: string, fifth: string) =>
-        [
-          first,
-          second && `.${second}`,
-          third && `.${third}`,
-          fourth && `/${fourth}`,
-          fifth && `-${fifth}`,
-        ]
-          .filter(Boolean)
-          .join(''),
-    )
-}
+export { formatCnpj, formatCnpjInput } from './fiscalIdentifiers'
 
 function formatNumericGroups(value: string, maxDigits: number) {
   const digits = value.replace(/\D/g, '').slice(0, maxDigits)
